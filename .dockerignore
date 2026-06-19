@@ -1,0 +1,21 @@
+# Keep the Docker build context small — the image only needs serve/ + checkpoints/.
+.git/
+.claude/
+__pycache__/
+**/__pycache__/
+*.pyc
+*.ipynb
+colab/
+scripts/
+models/
+inference/
+evaluation/
+training/
+datasets/
+configs/
+utils/
+*.md
+.env
+.mcp.json
+requirements.txt
+app.py

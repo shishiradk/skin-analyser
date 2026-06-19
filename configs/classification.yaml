@@ -1,0 +1,88 @@
+model:
+  name: vit_b16
+  pretrained_weights: imagenet21k
+  num_classes: 4
+  input_size: 224
+  dropout: 0.1
+  monte_carlo_samples: 10  # for uncertainty estimation
+
+  class_names:
+    0: normal
+    1: dry
+    2: oily
+    3: combination
+
+data:
+  train_dir: data/classification/train
+  val_dir: data/classification/val
+  test_dir: data/classification/test
+  num_workers: 4
+  pin_memory: true
+  class_weights: auto      # auto-compute from class frequencies
+
+training:
+  seed: 42
+  epochs: 100
+  batch_size: 32
+  optimizer:
+    name: AdamW
+    lr: 5.0e-5
+    weight_decay: 1.0e-4
+    layer_decay: 0.75       # layer-wise LR decay for ViT
+  scheduler:
+    name: CosineAnnealingLR
+    T_max: 100
+    eta_min: 1.0e-7
+  warmup:
+    epochs: 5
+    lr_start: 1.0e-6
+  loss:
+    name: CrossEntropyLoss
+    label_smoothing: 0.1
+  mixed_precision: true
+  gradient_accumulation: 2
+  gradient_clipping: 1.0
+  early_stopping:
+    patience: 15
+    metric: macro_f1
+    mode: max
+
+augmentation:
+  train:
+    RandAugment:
+      num_ops: 2
+      magnitude: 9
+      p: 0.8
+    HorizontalFlip:
+      p: 0.5
+    RandomBrightnessContrast:
+      brightness_limit: 0.2
+      contrast_limit: 0.2
+      p: 0.7
+    HueSaturationValue:
+      hue_shift_limit: 10
+      sat_shift_limit: 20
+      val_shift_limit: 20
+      p: 0.5
+    CutMix:
+      alpha: 1.0
+      p: 0.3
+    MixUp:
+      alpha: 0.2
+      p: 0.3
+  val:
+    Normalize:
+      mean: [0.485, 0.456, 0.406]
+      std: [0.229, 0.224, 0.225]
+
+evaluation:
+  metrics:
+    - accuracy
+    - macro_f1
+    - weighted_f1
+    - per_class_f1
+    - confusion_matrix
+    - ECE               # Expected Calibration Error
+  uncertainty:
+    enabled: true
+    threshold: 0.7      # flag predictions below this confidence

@@ -1,0 +1,93 @@
+model:
+  name: unetplusplus
+  encoder: efficientnet-b4
+  encoder_weights: imagenet
+  classes: 3              # 0=background, 1=T-zone oily, 2=general oily
+  activation: softmax2d
+  decoder_attention: scse # scse | cbam | none
+  decoder_channels: [256, 128, 64, 32, 16]
+  input_size: 512
+
+  class_names:
+    0: background
+    1: t_zone
+    2: general_oily
+
+data:
+  train_dir: data/segmentation/train
+  val_dir: data/segmentation/val
+  mask_suffix: _mask.png
+  image_suffix: .jpg
+  num_workers: 4
+  pin_memory: true
+
+training:
+  seed: 42
+  epochs: 120
+  batch_size: 8
+  optimizer:
+    name: AdamW
+    lr: 1.0e-4
+    weight_decay: 1.0e-4
+    betas: [0.9, 0.999]
+  scheduler:
+    name: ReduceLROnPlateau
+    patience: 10
+    factor: 0.5
+    min_lr: 1.0e-7
+  loss:
+    dice_weight: 0.5
+    focal_weight: 0.5
+    focal_alpha: 0.25
+    focal_gamma: 2.0
+    boundary_weight: 0.1   # boundary refinement loss weight
+  mixed_precision: true
+  gradient_clipping: 1.0
+  early_stopping:
+    patience: 25
+    metric: IoU
+    mode: max
+  class_weights: [0.3, 0.5, 0.4]  # background, t-zone, general oily
+
+augmentation:
+  train:
+    ShiftScaleRotate:
+      shift_limit: 0.1
+      scale_limit: 0.15
+      rotate_limit: 15
+      p: 0.6
+    HorizontalFlip:
+      p: 0.5
+    ElasticTransform:
+      alpha: 120
+      sigma: 120
+      alpha_affine: 120
+      p: 0.3
+    GridDistortion:
+      p: 0.2
+    RandomBrightnessContrast:
+      brightness_limit: 0.25
+      contrast_limit: 0.25
+      p: 0.7
+    HueSaturationValue:
+      hue_shift_limit: 10
+      sat_shift_limit: 15
+      val_shift_limit: 15
+      p: 0.5
+    GaussNoise:
+      var_limit: [5, 30]
+      p: 0.3
+  val:
+    Normalize:
+      mean: [0.485, 0.456, 0.406]
+      std: [0.229, 0.224, 0.225]
+
+evaluation:
+  metrics:
+    - IoU
+    - Dice
+    - per_class_IoU
+    - boundary_F1
+  tta:
+    enabled: true
+    num_augmentations: 5

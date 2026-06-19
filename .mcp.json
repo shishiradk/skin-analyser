@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "kaggle": {
+      "type": "http",
+      "url": "https://www.kaggle.com/mcp",
+      "headers": {
+        "Authorization": "Bearer KGAT_17b772452502618f8b1cbc30cd478a12"
+      }
+    }
+  }
+}

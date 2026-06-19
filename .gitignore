@@ -1,0 +1,40 @@
+# ---- Model weights (large; fetched from Kaggle or generated) ----
+checkpoints/
+checkpoints_fp16/
+*.pt
+*.pth
+*.onnx
+
+# ---- Data (downloaded on Kaggle, never committed) ----
+data/
+datasets_raw/
+*.zip
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+.venv/
+venv/
+env/
+
+# ---- Secrets / local config ----
+.env
+kaggle.json
+*.key
+
+# ---- Caches ----
+.cache/
+.torch/
+.hf/
+
+# ---- Editor / assistant dot-dirs ----
+.vscode/
+.idea/
+.continue/
+.cursor/
+.opencode/
+.gemini/
+.gortex/
+.claude/

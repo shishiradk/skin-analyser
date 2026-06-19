@@ -1,0 +1,264 @@
+"""
+Skin Analyser — real inference layer (matches the ACTUALLY-trained notebooks).
+
+This REPLACES the old `inference/pipeline.py` + `models/*.py`, which were wired to an
+abandoned architecture set (DEX age, HED wrinkle, timm-ViT skin type, scse U-Net++)
+and could not load the notebook checkpoints. Each loader here mirrors exactly what the
+corresponding notebook trained, so the promoted `.pt` checkpoints load cleanly.
+
+Models served (checkpoint -> architecture):
+  skin_type      classifier_dinov2_final.pt   DINOv2 ViT-B/14 + MLP head, 3 classes
+  acne_severity  acne_severity_dinov2_final.pt DINOv2 ViT-B/14 + MLP head, 4 ordinal grades
+  oily_seg       seg_unetpp_final.pt          smp U-Net++ EfficientNet-B4, 3 classes
+  age            age_vitb16_final.pt          timm ViT-B/16 ordinal, 101 bins (expected value)
+  wrinkle        wrinkle_efficientv2l_final.pt EfficientNet-V2-L + BN/SiLU head, 4 grades
+
+All four classification/seg checkpoints are dicts saved as {'model_state': ..., ...}.
+Any model whose checkpoint is absent is skipped (so partial setups still run) and reported
+under `_missing`.
+
+DINOv2 loads its architecture code from torch.hub on first use (needs internet once; the
+repo is then cached). We pass pretrained=False — the fine-tuned weights come from the
+checkpoint, not the 330 MB pretrained download.
+"""
+from __future__ import annotations
+
+import warnings
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import cv2
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+
+
+# ----------------------------------------------------------------------------
+# Architectures — must match the notebooks exactly (key names depend on this)
+# ----------------------------------------------------------------------------
+class DINOv2Classifier(nn.Module):
+    """nb-03 (skin type) and acne-severity. Backbone + LayerNorm->256->GELU->Drop->N head."""
+
+    def __init__(self, num_classes: int, embed_dim: int = 768):
+        super().__init__()
+        self.backbone = torch.hub.load(
+            "facebookresearch/dinov2", "dinov2_vitb14", pretrained=False, verbose=False
+        )
+        self.classifier = nn.Sequential(
+            nn.LayerNorm(embed_dim),
+            nn.Linear(embed_dim, 256),
+            nn.GELU(),
+            nn.Dropout(0.3),
+            nn.Linear(256, num_classes),
+        )
+
+    def forward(self, x):
+        return self.classifier(self.backbone(x))
+
+
+class AgeModel(nn.Module):
+    """nb-04. timm ViT-B/16 (augreg_in21k) + ordinal head over 101 age bins."""
+
+    def __init__(self, max_age: int = 100, embed_dim: int = 768):
+        super().__init__()
+        import timm
+
+        self.backbone = timm.create_model(
+            "vit_base_patch16_224.augreg_in21k", pretrained=False, num_classes=0
+        )
+        self.head = nn.Sequential(
+            nn.LayerNorm(embed_dim),
+            nn.Linear(embed_dim, 256),
+            nn.GELU(),
+            nn.Dropout(0.2),
+            nn.Linear(256, max_age + 1),
+        )
+
+    def forward(self, x):
+        return self.head(self.backbone(x))
+
+
+class WrinkleModel(nn.Module):
+    """nb-05 v1. EfficientNet-V2-L + BatchNorm/SiLU head, 4 ordinal severity classes."""
+
+    def __init__(self, num_classes: int = 4):
+        super().__init__()
+        import timm
+
+        self.backbone = timm.create_model(
+            "tf_efficientnetv2_l.in21k", pretrained=False, num_classes=0, global_pool="avg"
+        )
+        d = self.backbone.num_features
+        self.head = nn.Sequential(
+            nn.BatchNorm1d(d),
+            nn.Linear(d, 512),
+            nn.SiLU(),
+            nn.Dropout(0.3),
+            nn.Linear(512, num_classes),
+        )
+
+    def forward(self, x):
+        return self.head(self.backbone(x))
+
+
+def _build_segmenter():
+    """nb-02. plain smp U-Net++ EfficientNet-B4, 3 classes (no scse, no boundary head)."""
+    import segmentation_models_pytorch as smp
+
+    return smp.UnetPlusPlus(
+        encoder_name="efficientnet-b4", encoder_weights=None, in_channels=3, classes=3
+    )
+
+
+# ----------------------------------------------------------------------------
+# Helpers
+# ----------------------------------------------------------------------------
+def _state_dict(ckpt):
+    """Notebooks save {'model_state': sd, ...}; tolerate a few key spellings + raw sd."""
+    if isinstance(ckpt, dict):
+        for k in ("model_state", "model_state_dict", "state_dict"):
+            if k in ckpt and isinstance(ckpt[k], dict):
+                return ckpt[k]
+    return ckpt
+
+
+def _preprocess(img_rgb: np.ndarray, size: int) -> torch.Tensor:
+    """RGB uint8 HxWx3 -> (1,3,size,size) ImageNet-normalised float tensor."""
+    x = cv2.resize(img_rgb, (size, size), interpolation=cv2.INTER_LINEAR).astype(np.float32) / 255.0
+    x = (x - IMAGENET_MEAN) / IMAGENET_STD
+    return torch.from_numpy(x).permute(2, 0, 1).unsqueeze(0)
+
+
+# ----------------------------------------------------------------------------
+# Analyzer
+# ----------------------------------------------------------------------------
+class SkinAnalyzer:
+    SKIN_TYPES = ["oily", "dry", "normal"]
+    ACNE_GRADES = ["mild", "moderate", "severe", "very_severe"]
+    WRINKLE_LEVELS = ["none", "mild", "moderate", "severe"]
+    SEG_CLASSES = ["background", "t_zone", "general_oily"]
+
+    # (key, [candidate checkpoint filenames], input_size)
+    _SPEC = {
+        "skin_type": (["classifier_dinov2_final.pt", "classifier_dinov2_last.pt",
+                       "classifier_dinov2_best.pt", "skin_classifier.pth"], 224),
+        "acne_severity": (["acne_severity_dinov2_final.pt", "acne_severity_dinov2_last.pt",
+                           "acne_severity_dinov2_best.pt"], 224),
+        "oily_seg": (["seg_unetpp_final.pt", "seg_unetpp_best.pt", "segmentation.pth"], 512),
+        "age": (["age_vitb16_final.pt", "age_vitb16_last.pt", "age_best.pt",
+                 "age_estimator.pth"], 224),
+        "wrinkle": (["wrinkle_efficientv2l_final.pt", "wrinkle_efficientv2l_last.pt",
+                     "wrinkle_best.pt", "wrinkle_detector.pth"], 256),
+    }
+
+    def __init__(self, checkpoint_dir: str = "checkpoints", device: Optional[str] = None):
+        self.dir = Path(checkpoint_dir)
+        self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+        self.models: Dict[str, nn.Module] = {}
+        self.sizes: Dict[str, int] = {}
+        self.loaded: List[str] = []
+        self.missing: List[str] = []
+        self._load_all()
+
+    # -- loading ------------------------------------------------------------
+    def _find(self, names: List[str]) -> Optional[Path]:
+        for n in names:
+            # exact in checkpoints/, then anywhere beneath it (datasets keep nested paths)
+            p = self.dir / n
+            if p.exists():
+                return p
+            hits = list(self.dir.rglob(n))
+            if hits:
+                return hits[0]
+        return None
+
+    def _build(self, key: str) -> nn.Module:
+        if key == "skin_type":
+            return DINOv2Classifier(num_classes=3)
+        if key == "acne_severity":
+            return DINOv2Classifier(num_classes=4)
+        if key == "oily_seg":
+            return _build_segmenter()
+        if key == "age":
+            return AgeModel(max_age=100)
+        if key == "wrinkle":
+            return WrinkleModel(num_classes=4)
+        raise KeyError(key)
+
+    def _load_all(self):
+        for key, (names, size) in self._SPEC.items():
+            path = self._find(names)
+            if path is None:
+                self.missing.append(key)
+                continue
+            try:
+                model = self._build(key)
+                sd = _state_dict(torch.load(str(path), map_location="cpu"))
+                model.load_state_dict(sd, strict=True)
+                model.to(self.device).eval()
+                self.models[key] = model
+                self.sizes[key] = size
+                self.loaded.append(key)
+            except Exception as e:  # one bad/missing model must not kill the rest
+                warnings.warn(f"[{key}] failed to load {path.name}: {e}")
+                self.missing.append(key)
+
+    # -- inference ----------------------------------------------------------
+    @torch.no_grad()
+    def analyze(self, image_rgb: np.ndarray) -> Dict:
+        if image_rgb.dtype != np.uint8:
+            image_rgb = np.clip(image_rgb, 0, 255).astype(np.uint8)
+        out: Dict = {"status": "success", "_loaded": list(self.loaded), "_missing": list(self.missing)}
+
+        if "skin_type" in self.models:
+            out["skin_type"] = self._classify("skin_type", image_rgb, self.SKIN_TYPES)
+        if "acne_severity" in self.models:
+            r = self._classify("acne_severity", image_rgb, self.ACNE_GRADES)
+            r["grade"] = r.pop("class_index")
+            out["acne"] = r
+        if "wrinkle" in self.models:
+            r = self._classify("wrinkle", image_rgb, self.WRINKLE_LEVELS)
+            r["severity_class"] = r.pop("class_index")
+            out["wrinkle"] = r
+        if "age" in self.models:
+            out["age"] = self._estimate_age(image_rgb)
+        if "oily_seg" in self.models:
+            out["oily_regions"] = self._segment(image_rgb)
+        return out
+
+    def _classify(self, key: str, img: np.ndarray, labels: List[str]) -> Dict:
+        x = _preprocess(img, self.sizes[key]).to(self.device)
+        probs = F.softmax(self.models[key](x), dim=1)[0].cpu()
+        idx = int(probs.argmax())
+        return {
+            "class_index": idx,
+            "label": labels[idx],
+            "confidence": round(float(probs[idx]), 4),
+            "probabilities": {labels[i]: round(float(probs[i]), 4) for i in range(len(labels))},
+        }
+
+    def _estimate_age(self, img: np.ndarray) -> Dict:
+        x = _preprocess(img, self.sizes["age"]).to(self.device)
+        logits = self.models["age"](x)
+        probs = F.softmax(logits, dim=1)[0].cpu()
+        bins = torch.arange(probs.shape[0], dtype=torch.float32)
+        return {"predicted_age": round(float((probs * bins).sum()), 1), "mae_years": 4.4}
+
+    def _segment(self, img: np.ndarray) -> Dict:
+        x = _preprocess(img, self.sizes["oily_seg"]).to(self.device)
+        mask = self.models["oily_seg"](x)[0].argmax(0).cpu().numpy()
+        total = mask.size
+        areas = {self.SEG_CLASSES[c]: round(float((mask == c).sum()) / total, 4) for c in range(3)}
+        oily = areas["t_zone"] + areas["general_oily"]
+        skin_type = (
+            "oily" if oily > 0.35 else "combination" if oily > 0.15 else "normal/dry"
+        )
+        return {
+            "oily_percentage": round(oily * 100, 1),
+            "class_areas": areas,
+            "skin_type_from_segmentation": skin_type,
+        }
