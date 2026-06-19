@@ -88,9 +88,10 @@ skin-analyser/
 │   ├── fetch_checkpoints.py  ← download trained weights from Kaggle
 │   └── shrink_checkpoints_fp16.py  ← fp32 → fp16 (fit the 1 GB Space cap)
 │
-├── deploy/                   ← Hugging Face Space artifacts
-│   ├── Dockerfile            ← CPU image (torch-cpu, port 7860)
-│   └── README.md             ← Space card (sdk: docker)
+├── deploy/                   ← deployment artifacts
+│   ├── Dockerfile            ← HF Spaces CPU image (torch-cpu, port 7860)
+│   ├── Dockerfile.gpu        ← Salad / CUDA GPU image (port 8000)
+│   └── README.md             ← HF Space card (sdk: docker)
 │
 ├── notebooks/                ← the 5 Kaggle training notebooks (one per model)
 └── docs/                     ← cell-by-cell explanation of each notebook

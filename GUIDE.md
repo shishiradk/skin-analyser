@@ -152,8 +152,51 @@ HfApi().update_repo_settings("‹you›/skin-analyser-api", repo_type="space", p
 
 ---
 
-## 6. Going faster later (GPU)
+## 6. Deploy to Salad / any GPU host (sub-second responses)
 
-The container is hardware-agnostic. For sub-second responses, switch the Space to a paid GPU
-hardware tier (Settings → Hardware) or run the **same** image on a GPU host (Modal, Salad,
-RunPod). `serve/analyzer.py` already picks CUDA when available — **no code change**.
+When you outgrow the free CPU tier, the **same `serve/` code** runs on GPU with no changes —
+`serve/analyzer.py` auto-selects CUDA when available. Use the GPU Dockerfile
+[`deploy/Dockerfile.gpu`](deploy/Dockerfile.gpu) (CUDA base, full-precision weights, port 8000).
+
+### 6.1 Build + smoke-test the GPU image
+```powershell
+python serve/fetch_checkpoints.py                       # weights into checkpoints/ (if not already)
+docker build -f deploy/Dockerfile.gpu -t <dockerhub-user>/skin-analyser:v1 .
+docker run --rm -p 8000:8000 <dockerhub-user>/skin-analyser:v1   # CPU is fine just to confirm it serves
+curl http://localhost:8000/health                       # all 5 models under "loaded"
+```
+First build is large (~5 GB CUDA base + ~1.6 GB weights baked in → ~7 GB image).
+
+### 6.2 Push to a registry
+```powershell
+docker login
+docker push <dockerhub-user>/skin-analyser:v1
+```
+Keep the repo **private** if you don't want the weights public (Salad can pull private images with creds).
+
+### 6.3 Create the Salad Container Group (portal.salad.com)
+1. **Container Groups → Deploy a Container Group.**
+2. **Image:** `<dockerhub-user>/skin-analyser:v1` (add Docker Hub user + token if private).
+3. **Resources:** 4 vCPU · 16 GB RAM · **GPU with ≥ 8 GB VRAM** (our models use ~2–3 GB).
+4. **Replicas:** start at 1 (nodes are interruptible; the service is stateless, so 2–3 adds resilience).
+5. **Networking → enable Container Gateway, port `8000`** → gives a public HTTPS URL that load-balances replicas.
+6. **Health probes** → HTTP GET `/health` on port 8000. Use a **generous startup grace**
+   (period 15 s, failure threshold ~40 ≈ 10 min) because the first boot pulls a 7 GB image + loads weights.
+7. **Deploy**, then watch the logs until uvicorn starts and `/health` succeeds.
+
+### 6.4 Test + call
+```powershell
+curl https://<your-salad-url>/health
+curl -F "file=@face.jpg" https://<your-salad-url>/analyze
+```
+Same JSON shape as everywhere else. From Flutter, just point `apiBase` at the Salad URL.
+
+### 6.5 Salad notes
+- **Cost:** GPU billed per second while replicas run — scale to 0 / delete the group when idle.
+- **Interruptibility:** Salad can reclaim a node anytime; stateless service handles it — keep ≥1 replica.
+- **Cold start:** the 7 GB image pull + model load takes a few minutes on a fresh replica (the startup probe covers it).
+- **Smaller image:** to avoid baking 1.6 GB of weights in, change `Dockerfile.gpu` to run
+  `serve/fetch_checkpoints.py` at startup with `KAGGLE_USERNAME`/`KAGGLE_KEY` as Salad env vars.
+
+> **Alternative GPU hosts:** the same image runs on Modal, RunPod, or a paid HF Spaces GPU tier
+> (Settings → Hardware) — no code change. Salad is just the cheapest pay-per-second option here.
