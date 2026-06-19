@@ -1,143 +1,157 @@
 # Skin Analyser
 
-Multi-model facial skin analysis: acne detection, oily-region segmentation, skin-type classification, age estimation, and wrinkle severity.
+Multi-model deep-learning system for **facial skin analysis**. Upload a face photo and get
+back five analyses at once — acne severity, oily-region segmentation, skin type, age, and
+wrinkle severity — from five independently fine-tuned vision models, served as a single HTTP API.
 
-**Not a medical device.** Outputs are research-grade approximations, not clinical diagnoses.
+> **Not a medical device.** All outputs are research-grade approximations, not clinical diagnoses.
+
+**🚀 Live API:** https://shishir11-skin-analyser-api.hf.space &nbsp;·&nbsp;
+**Interactive docs:** [`/docs`](https://shishir11-skin-analyser-api.hf.space/docs) &nbsp;·&nbsp;
+**Health:** [`/health`](https://shishir11-skin-analyser-api.hf.space/health)
+
+```bash
+curl -F "file=@face.jpg" https://shishir11-skin-analyser-api.hf.space/analyze
+```
 
 ---
 
-## Live demo
-
-> Streamlit app — link will go here after Hugging Face Spaces deploy.
-
 ## What it does
 
-| Model | Architecture | Output | Val metric |
-|---|---|---|---|
-| Acne detection | YOLO26-L | Bounding boxes + lesion count | mAP@0.5 = 0.193 (v1, retrain in progress) |
-| Oily-region segmentation | U-Net++ EfficientNet-B4 | Per-pixel mask (T-zone / general / background) | mIoU = 0.932 |
-| Skin-type classification | DINOv2 ViT-B/14 | Oily / Dry / Normal / Combination / Sensitive | Acc = 0.910 |
-| Age estimation | ViT-B/16 ordinal regression | Predicted age (years) | MAE = 4.40 y |
-| Wrinkle severity | EfficientNet-V2-L | 4-class severity 0–3 | Acc = 0.764, within-1 = 0.996 |
+| # | Model | Architecture | Output | Result (validation) |
+|--:|-------|-------------|--------|---------------------|
+| 1 | **Acne severity** | DINOv2 ViT-B/14 + MLP | grade 0–3 | **83.5%** exact · **100%** within-1 grade |
+| 2 | **Oily regions** | U-Net++ / EfficientNet-B4 | 3-class pixel mask | **mIoU 0.932** |
+| 3 | **Skin type** | DINOv2 ViT-B/14 + MLP | oily / dry / normal | **90.95%** accuracy |
+| 4 | **Age** | ViT-B/16 ordinal (soft-label) | age in years | **MAE 4.40 y** |
+| 5 | **Wrinkle severity** | EfficientNet-V2-L + ordinal head | grade 0–3 | ~**76%** exact · ~**99.6%** within-1 |
 
-Planned additions:
-- **Wrinkle segmentation** (nb-06): visual overlay of wrinkle locations using labhai's pretrained U-Net
-- **Acne v2** (nb-01 retrain): with Roboflow's 9.4k acne dataset → target mAP@0.5 ≈ 0.45
+Every model was fine-tuned from a strong pretrained backbone on free Kaggle T4 GPUs.
+Full training write-ups (cell by cell) are in [`docs/`](docs/).
+
+### Example response (`POST /analyze`)
+```json
+{
+  "skin_type":    {"label": "oily",     "confidence": 0.67, "probabilities": {…}},
+  "acne":         {"label": "mild",     "grade": 0,          "probabilities": {…}},
+  "wrinkle":      {"label": "moderate", "severity_class": 2, "probabilities": {…}},
+  "age":          {"predicted_age": 24.3, "mae_years": 4.4},
+  "oily_regions": {"oily_percentage": 18.1, "skin_type_from_segmentation": "combination"}
+}
+```
+
+---
+
+## Architecture
+
+```
+                         ┌─────────────────────────────────────────────┐
+   face image  ──POST──▶ │  FastAPI  (serve/api.py)                     │
+   (multipart 'file')    │      │                                       │
+                         │      ▼                                       │
+                         │  SkinAnalyzer (serve/analyzer.py)            │
+                         │      ├── DINOv2 ViT-B/14   → skin type       │
+                         │      ├── DINOv2 ViT-B/14   → acne severity   │
+                         │      ├── U-Net++ EffNet-B4 → oily regions    │
+                         │      ├── ViT-B/16 ordinal  → age             │
+                         │      └── EfficientNet-V2-L → wrinkle         │
+                         │      ▼                                       │
+                         │  one JSON report  ◀── runs on CPU (~4 s)     │
+                         └─────────────────────────────────────────────┘
+        Docker image on Hugging Face Spaces (free CPU tier)  ·  same image → GPU host, no code change
+```
+
+**Design choices worth noting**
+- **Five specialist models, not one multi-task model** — each task has a different optimal
+  backbone (DINOv2 self-supervised for skin, supervised ViT for age, CNN for wrinkle texture),
+  and modularity means any one model can be swapped/upgraded independently.
+- **`serve/analyzer.py` rebuilds each architecture exactly as trained**, so the notebook
+  checkpoints load `strict=True`. A missing checkpoint is skipped and reported, not fatal.
+- **Weights ship in fp16** (~0.8 GB) to fit Hugging Face's 1 GB Space cap; they up-cast to
+  fp32 at load, so CPU inference and accuracy are unchanged. See [GUIDE.md](GUIDE.md).
+
+---
 
 ## Repository layout
 
 ```
-.
-├── app.py                                # Streamlit demo app
-├── requirements-app.txt                  # Runtime deps (inference + UI)
-├── requirements.txt                      # Training + dev deps
+skin-analyser/
+├── README.md                 ← you are here
+├── GUIDE.md                  ← train → serve → deploy, step by step (incl. HF Spaces)
+├── requirements.txt          ← runtime deps (inference + API + deploy)
+├── app.py                    ← optional local Streamlit demo
 │
-├── notebook-00-setup-data-preparation-kaggle.ipynb
-├── notebook-01-acne-1class-yolov8l.ipynb        # Kaggle versions
-├── notebook-01-acne-3class-yolov8l.ipynb
-├── notebook-01-acne-4class-yolov8l.ipynb
-├── notebook-02-oily-region-segmentation.ipynb
-├── notebook-03-skin-type-classification-dinov2-vit.ipynb
-├── notebook-04-age-estimation-vitb16-ordinal.ipynb
-├── notebook-05-wrinkle-detection-efficientnetv2l.ipynb
-├── notebook-*-COLAB.ipynb                # Colab variants of the above
+├── serve/                    ← inference + serving (the deployed product)
+│   ├── analyzer.py           ← 5 model architectures + SkinAnalyzer orchestrator
+│   ├── api.py                ← FastAPI: GET /health, POST /analyze
+│   ├── deploy_hf.py          ← push the Space to Hugging Face
+│   ├── fetch_checkpoints.py  ← download trained weights from Kaggle
+│   └── shrink_checkpoints_fp16.py  ← fp32 → fp16 (fit the 1 GB Space cap)
 │
-├── inference/                            # End-to-end pipeline
-│   ├── pipeline.py                       # SkinAnalysisPipeline
-│   └── postprocess.py                    # Ethical safeguards + bias-aware reporting
-├── models/                               # Model wrappers
-├── utils/                                # Face detection, alignment, visualization
-├── configs/                              # Hyperparameter YAMLs
-├── scripts/                              # Training, evaluation, inference scripts
-└── checkpoints/                          # Trained weights (download separately)
+├── deploy/                   ← Hugging Face Space artifacts
+│   ├── Dockerfile            ← CPU image (torch-cpu, port 7860)
+│   └── README.md             ← Space card (sdk: docker)
+│
+├── notebooks/                ← the 5 Kaggle training notebooks (one per model)
+└── docs/                     ← cell-by-cell explanation of each notebook
 ```
 
-## Setup
+Trained weights live in `checkpoints/` (git-ignored; fetched from Kaggle — see below).
 
-### 1. Clone and install
+---
 
+## Quickstart
+
+### A. Just call the live API
 ```bash
-git clone https://github.com/shishiradk/skin-analyser-finetuned-notebook.git
-cd skin-analyser-finetuned-notebook
-pip install -r requirements-app.txt        # For demo / inference
-# OR
-pip install -r requirements.txt            # For training / development
+curl -F "file=@your_face.jpg" https://shishir11-skin-analyser-api.hf.space/analyze
+```
+…or open [`/docs`](https://shishir11-skin-analyser-api.hf.space/docs) and upload an image in the browser.
+
+### B. Run it locally
+```bash
+pip install -r requirements.txt
+python serve/fetch_checkpoints.py          # download the 5 weights from Kaggle into checkpoints/
+uvicorn serve.api:app --host 0.0.0.0 --port 8000
+# → POST http://localhost:8000/analyze
 ```
 
-### 2. Download trained checkpoints
-
-Checkpoints are hosted on Kaggle as private datasets. Download these and place the `.pt` files into `checkpoints/`:
-
-| Notebook | Kaggle dataset slug | File expected |
-|---|---|---|
-| nb-01 | `shishiradhikari11/acne-yolov8-1class-checkpoint` | `acne_detector.pth` |
-| nb-02 | `shishiradhikari11/seg-unetpp-checkpoint` | `segmentation.pth` |
-| nb-03 | `shishiradhikari11/classifier-dinov2-checkpoint` | `skin_classifier.pth` |
-| nb-04 | `shishiradhikari11/age-vitb16-checkpoint` | `age_estimator.pth` |
-| nb-05 | `shishiradhikari11/wrinkle-effv2l-checkpoint` | `wrinkle_detector.pth` |
-
-If `checkpoints/` is empty the app runs in **demo mode** with placeholder outputs (useful for UI testing).
-
-### 3. Datasets used (NOT in this repo — download separately)
-
-The notebooks train on the following public datasets. None of the dataset files are redistributed here.
-
-| Notebook | Dataset | Source |
-|---|---|---|
-| nb-01 acne | ACNE04 YOLOv8 | `shreyash1110/acne04-yolov8` (Kaggle) |
-| nb-01 acne v2 | acne-ijcab (9.4k images) | `runner-e0dmy/acne-ijcab` (Roboflow Universe) |
-| nb-02 oily seg | CelebAMask-HQ | `ipythonx/celebahq-img` + `ipythonx/celebamaskhq-mask-annotations` (Kaggle) |
-| nb-03 skin type | Oily/Dry/Normal Skin Types | `shakyadissanayake/oily-dry-and-normal-skin-types-dataset` (Kaggle) |
-| nb-04 age | UTKFace | `jangedoo/utkface-new` (Kaggle) |
-| nb-05 wrinkle | FFHQ 70k (256px) | `xhlulu/flickrfaceshq-dataset-nvidia-resized-256px` (Kaggle) |
-
-## Run the demo locally
-
+### C. Local Streamlit demo (drag-and-drop UI)
 ```bash
 streamlit run app.py
 ```
 
-Then open `http://localhost:8501`.
+> First call after the free Space has been idle is a ~1-min cold start (models reload). After that, ~4 s/image on CPU.
 
-## Run inference on a single image
+---
 
-```bash
-python scripts/run_inference.py \
-    --image path/to/face.jpg \
-    --output result.json \
-    --visualize \
-    --save-viz visualization.png
-```
+## How it was built
 
-## Roadmap
+- **Training:** each model has a self-contained Kaggle notebook (`notebooks/`) run on free
+  **T4 GPUs** with two-phase fine-tuning (freeze head → unfreeze backbone with discriminative
+  learning rates). Checkpoints are promoted to Kaggle datasets so runs resume across sessions.
+- **The acne pivot (the project's best story):** lesion **detection** with YOLOv8 plateaued at
+  ~0.27 mAP (lesions are tiny and overlapping). We **reframed** it as image-level severity
+  **classification** — same data, tractable target — and went to 83.5% exact / 100% within-1.
+- **Serving:** one `SkinAnalyzer` loads all five checkpoints and returns a single JSON report;
+  wrapped in FastAPI and a Docker image that runs unchanged on CPU now and GPU later.
 
-- [x] nb-00 to nb-05 trained
-- [x] Inference pipeline (`inference/pipeline.py`)
-- [x] Streamlit demo (`app.py`)
-- [ ] Deploy v0.5 to Hugging Face Spaces
-- [ ] nb-01 acne v2 (Roboflow 9.4k dataset, imgsz=1024)
-- [ ] nb-06 wrinkle segmentation (labhai pretrained U-Net)
-- [ ] VLM narrative layer (hybrid Claude/GPT call for natural-language summary)
-- [ ] Mobile/web app
+Per-model deep dives (architecture, losses, training curves, interview Q&A):
+[01 Acne](docs/01-acne-severity.md) ·
+[02 Oily seg](docs/02-oily-segmentation.md) ·
+[03 Skin type](docs/03-skin-type.md) ·
+[04 Age](docs/04-age-estimation.md) ·
+[05 Wrinkle](docs/05-wrinkle-severity.md)
 
-## License
+---
 
-This project's code is MIT-licensed (see `LICENSE`).
+## Tech stack
+PyTorch · timm · segmentation-models-pytorch · DINOv2 · FastAPI · Docker · Hugging Face Spaces · Kaggle (training)
 
-Datasets and pretrained models referenced have their own licenses:
-- ACNE04, UTKFace, CelebAMask-HQ, FFHQ → research/non-commercial use
-- Roboflow community datasets → varies by upload; check each
-- labhai FFHQ-Wrinkle → CC BY-NC-SA 4.0 (non-commercial)
+## Datasets (public; training only)
+ACNE04 · CelebAMask-HQ · Oily-Dry-Normal Skin Types · UTKFace · FFHQ-256. None are redistributed here.
 
-Trained checkpoints are derivative works — same non-commercial constraint applies if you ship a commercial product. Not legal advice.
-
-## Ethical notes
-
-This system runs proxy measurements, not clinical diagnoses:
-- The hydration score is a Local-Binary-Pattern texture proxy, **not** a real skin-impedance measurement.
-- Age estimation has ~4-year MAE — never use for age-gating, identity verification, or any consequential decision.
-- Models were trained on public face datasets with known demographic skew. Bias-aware reporting in `inference/postprocess.py` flags low-confidence predictions on under-represented skin tones.
-
-## Credits
-
-Trained by [@shishiradk](https://github.com/shishiradk). Built with PyTorch, timm, Ultralytics, segmentation-models-pytorch, DINOv2, FFHQ.
+## Ethics & limitations
+Research/educational demo only — **not** medical advice. Two models (oily segmentation,
+wrinkle severity) train on **proxy labels** (no public ground truth exists) and are
+approximate; see their docs for the honest caveats.
