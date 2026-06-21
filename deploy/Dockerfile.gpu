@@ -27,7 +27,10 @@ COPY serve/ ./serve/
 # at runtime (pretrained=False -> no 330 MB download, just the repo code).
 RUN python -c "import torch; torch.hub.load('facebookresearch/dinov2','dinov2_vitb14',pretrained=False,verbose=False)" || true
 
-# Trained weights (~1.5 GB fp32 — GPU host has no 1 GB cap, so bake in full precision).
+# Trained weights baked into the image. checkpoints/ is populated before the build:
+#   - locally:  python serve/fetch_checkpoints.py        (fp32, from Kaggle)
+#   - in CI:    python serve/fetch_checkpoints_hf.py      (fp16, from the public HF Space)
+# Both load fine on GPU (fp16 up-casts to fp32 at load).
 COPY checkpoints/ ./checkpoints/
 
 EXPOSE 8000

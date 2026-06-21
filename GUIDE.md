@@ -156,9 +156,29 @@ HfApi().update_repo_settings("‹you›/skin-analyser-api", repo_type="space", p
 
 When you outgrow the free CPU tier, the **same `serve/` code** runs on GPU with no changes —
 `serve/analyzer.py` auto-selects CUDA when available. Use the GPU Dockerfile
-[`deploy/Dockerfile.gpu`](deploy/Dockerfile.gpu) (CUDA base, full-precision weights, port 8000).
+[`deploy/Dockerfile.gpu`](deploy/Dockerfile.gpu) (CUDA base, port 8000).
 
-### 6.1 Build + smoke-test the GPU image
+### 6.0 Recommended: build in the cloud (GitHub Actions → GHCR)
+
+Building the ~6 GB image locally needs ~15 GB of free disk and a slow ~6 GB upload. Instead,
+let GitHub build and host it — the workflow
+[`.github/workflows/build-and-push.yml`](.github/workflows/build-and-push.yml) does it on
+GitHub's runners and pushes to **GHCR** (GitHub's registry; no Docker Hub needed). Weights are
+fetched from the public HF Space at build time, so no Kaggle creds are required in CI.
+
+1. **Push this repo to GitHub** (create an empty repo at github.com/new, then):
+   ```bash
+   git remote add origin https://github.com/<you>/skin-analyser.git
+   git push -u origin main
+   ```
+2. The Action runs automatically (watch the **Actions** tab). On success it publishes
+   `ghcr.io/<you>/skin-analyser:latest`.
+3. **Make the package public** so Salad can pull it without a token: your GitHub profile →
+   **Packages** → `skin-analyser` → **Package settings** → **Change visibility → Public**.
+   (Or keep it private and give Salad a GHCR read token.)
+4. Skip to **§6.3** and use `ghcr.io/<you>/skin-analyser:latest` as the Salad image.
+
+### 6.1 Alternative: build + smoke-test locally
 ```powershell
 python serve/fetch_checkpoints.py                       # weights into checkpoints/ (if not already)
 docker build -f deploy/Dockerfile.gpu -t <dockerhub-user>/skin-analyser:v1 .

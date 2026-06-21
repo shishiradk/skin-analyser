@@ -1,0 +1,37 @@
+# Skin Analyser inference API — GPU image for Salad (or any CUDA host).
+# This is the GPU counterpart of ./Dockerfile (which is the HF Spaces CPU image).
+#
+# Build:  docker build -f deploy/Dockerfile.gpu -t skin-analyser:gpu .
+# Run:    docker run --gpus all -p 8000:8000 skin-analyser:gpu
+#
+# Requires checkpoints/ to contain the 5 .pt files BEFORE building
+# (run: python serve/fetch_checkpoints.py  — needs Kaggle API creds).
+
+FROM pytorch/pytorch:2.4.1-cuda12.1-cudnn9-runtime
+
+WORKDIR /app
+
+# opencv + torch.hub(git) system deps
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libgl1 libglib2.0-0 git \
+    && rm -rf /var/lib/apt/lists/*
+
+# Python deps (torch/torchvision already in the CUDA base image)
+RUN pip install --no-cache-dir \
+        timm segmentation-models-pytorch opencv-python-headless pillow numpy \
+        fastapi "uvicorn[standard]" python-multipart
+
+COPY serve/ ./serve/
+
+# Pre-cache the DINOv2 hub code at build time so the container needs NO internet
+# at runtime (pretrained=False -> no 330 MB download, just the repo code).
+RUN python -c "import torch; torch.hub.load('facebookresearch/dinov2','dinov2_vitb14',pretrained=False,verbose=False)" || true
+
+# Trained weights baked into the image. checkpoints/ is populated before the build:
+#   - locally:  python serve/fetch_checkpoints.py        (fp32, from Kaggle)
+#   - in CI:    python serve/fetch_checkpoints_hf.py      (fp16, from the public HF Space)
+# Both load fine on GPU (fp16 up-casts to fp32 at load).
+COPY checkpoints/ ./checkpoints/
+
+EXPOSE 8000
+CMD ["uvicorn", "serve.api:app", "--host", "0.0.0.0", "--port", "8000"]

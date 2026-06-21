@@ -1,0 +1,10 @@
+# Keep the Docker build context tiny: only ship what the image COPYs
+# (serve/ + checkpoints/). Everything else is excluded.
+*
+!serve/
+!checkpoints/
+
+# even within those, drop caches / unused files
+**/__pycache__/
+**/*.pyc
+checkpoints/acne_results.csv
