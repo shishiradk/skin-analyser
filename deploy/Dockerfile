@@ -12,8 +12,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # CPU-only torch (far smaller than the CUDA build)
-RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu \
- && pip install --no-cache-dir \
+RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
+# mediapipe (face detection) first; it pulls opencv-contrib, so install
+# opencv-python-headless AFTER it so the headless build of cv2 wins on a server.
+RUN pip install --no-cache-dir mediapipe
+RUN pip install --no-cache-dir \
         timm segmentation-models-pytorch opencv-python-headless pillow numpy \
         fastapi "uvicorn[standard]" python-multipart
 

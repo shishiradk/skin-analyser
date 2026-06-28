@@ -17,6 +17,11 @@ All four classification/seg checkpoints are dicts saved as {'model_state': ..., 
 Any model whose checkpoint is absent is skipped (so partial setups still run) and reported
 under `_missing`.
 
+Face cropping: every model was trained on tightly aligned face crops (UTKFace, FFHQ,
+CelebAMask, ACNE04). MediaPipe detects + crops the face before inference so real selfies
+match that distribution; if MediaPipe is unavailable or no face is found, we fall back to
+the whole image.
+
 DINOv2 loads its architecture code from torch.hub on first use (needs internet once; the
 repo is then cached). We pass pretrained=False — the fine-tuned weights come from the
 checkpoint, not the 330 MB pretrained download.
@@ -32,6 +37,11 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+try:
+    import mediapipe as _mp
+except Exception:  # mediapipe optional — falls back to whole-image inference
+    _mp = None
 
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
@@ -162,6 +172,7 @@ class SkinAnalyzer:
         self.sizes: Dict[str, int] = {}
         self.loaded: List[str] = []
         self.missing: List[str] = []
+        self._face_detector = self._build_face_detector()
         self._load_all()
 
     # -- loading ------------------------------------------------------------
@@ -207,37 +218,81 @@ class SkinAnalyzer:
                 warnings.warn(f"[{key}] failed to load {path.name}: {e}")
                 self.missing.append(key)
 
+    # -- face detection -----------------------------------------------------
+    def _build_face_detector(self):
+        if _mp is None:
+            return None
+        try:
+            return _mp.solutions.face_detection.FaceDetection(
+                model_selection=1, min_detection_confidence=0.5
+            )
+        except Exception:
+            return None
+
+    def _detect_and_crop_face(self, image_rgb: np.ndarray):
+        """Return (face_crop, True) for the largest detected face, expanded to include
+        forehead + chin like the aligned training data; else (image, False)."""
+        if self._face_detector is None:
+            return image_rgb, False
+        try:
+            res = self._face_detector.process(image_rgb)
+        except Exception:
+            return image_rgb, False
+        if not res or not res.detections:
+            return image_rgb, False
+        h, w = image_rgb.shape[:2]
+        d = max(
+            res.detections,
+            key=lambda x: x.location_data.relative_bounding_box.width
+            * x.location_data.relative_bounding_box.height,
+        )
+        bb = d.location_data.relative_bounding_box
+        bx, by, bw, bh = bb.xmin * w, bb.ymin * h, bb.width * w, bb.height * h
+        # expand: extra on top (forehead), a bit on sides and chin
+        x1 = int(max(0, bx - 0.25 * bw)); x2 = int(min(w, bx + 1.25 * bw))
+        y1 = int(max(0, by - 0.45 * bh)); y2 = int(min(h, by + 1.20 * bh))
+        if x2 - x1 < 24 or y2 - y1 < 24:
+            return image_rgb, False
+        return image_rgb[y1:y2, x1:x2], True
+
     # -- inference ----------------------------------------------------------
     @torch.no_grad()
     def analyze(self, image_rgb: np.ndarray) -> Dict:
         if image_rgb.dtype != np.uint8:
             image_rgb = np.clip(image_rgb, 0, 255).astype(np.uint8)
-        out: Dict = {"status": "success", "_loaded": list(self.loaded), "_missing": list(self.missing)}
+        # Crop to the detected face so each model sees an aligned face like its training
+        # data; fall back to the whole image when no face is found.
+        face_img, face_found = self._detect_and_crop_face(image_rgb)
+        out: Dict = {"status": "success", "face_detected": face_found,
+                     "_loaded": list(self.loaded), "_missing": list(self.missing)}
 
         if "skin_type" in self.models:
-            out["skin_type"] = self._classify("skin_type", image_rgb, self.SKIN_TYPES)
+            out["skin_type"] = self._classify("skin_type", face_img, self.SKIN_TYPES)
         if "acne_severity" in self.models:
-            r = self._classify("acne_severity", image_rgb, self.ACNE_GRADES)
+            r = self._classify("acne_severity", face_img, self.ACNE_GRADES)
             r["grade"] = r.pop("class_index")
             out["acne"] = r
         if "wrinkle" in self.models:
-            r = self._classify("wrinkle", image_rgb, self.WRINKLE_LEVELS)
+            r = self._classify("wrinkle", face_img, self.WRINKLE_LEVELS)
             r["severity_class"] = r.pop("class_index")
+            r["experimental"] = True  # proxy-label model — treat as approximate
             out["wrinkle"] = r
         if "age" in self.models:
-            out["age"] = self._estimate_age(image_rgb)
+            out["age"] = self._estimate_age(face_img)
         if "oily_seg" in self.models:
-            out["oily_regions"] = self._segment(image_rgb)
+            out["oily_regions"] = self._segment(face_img)
         return out
 
     def _classify(self, key: str, img: np.ndarray, labels: List[str]) -> Dict:
         x = _preprocess(img, self.sizes[key]).to(self.device)
         probs = F.softmax(self.models[key](x), dim=1)[0].cpu()
         idx = int(probs.argmax())
+        conf = round(float(probs[idx]), 4)
         return {
             "class_index": idx,
             "label": labels[idx],
-            "confidence": round(float(probs[idx]), 4),
+            "confidence": conf,
+            "low_confidence": conf < 0.5,
             "probabilities": {labels[i]: round(float(probs[i]), 4) for i in range(len(labels))},
         }
 
