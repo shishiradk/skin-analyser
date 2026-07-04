@@ -17,8 +17,10 @@ RUN pip install --no-cache-dir torch torchvision --index-url https://download.py
 # on this slim image its install is broken and it drags in opencv-contrib, which
 # corrupts cv2 (CascadeClassifier disappears). Keep a single clean opencv-python-headless.
 RUN pip install --no-cache-dir \
-        timm segmentation-models-pytorch opencv-python-headless pillow numpy \
+        timm segmentation-models-pytorch "opencv-python-headless>=4.9,<4.12" pillow numpy \
         fastapi "uvicorn[standard]" python-multipart
+# Fail the build loudly if cv2 lost face detection (guards the mediapipe/opencv clash)
+RUN python -c "import cv2, os; assert hasattr(cv2, 'CascadeClassifier'); assert os.path.exists(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml'); print('cv2 OK', cv2.__version__)"
 
 COPY serve/ ./serve/
 
