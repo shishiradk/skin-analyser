@@ -42,8 +42,9 @@ def health(request: Request):
         "device": str(a.device),
         "loaded": a.loaded,
         "missing": a.missing,
-        "mediapipe": {
-            "available": a.mp_available,
+        "face_detection": {
+            "backend": a._face_backend,
+            "mediapipe_available": a.mp_available,
             "detector_ready": a._face_detector is not None,
             "init_error": a.face_init_error,
             "last_detect_status": a.last_face_status,

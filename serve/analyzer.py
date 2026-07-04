@@ -175,6 +175,7 @@ class SkinAnalyzer:
         self.mp_available: bool = _mp is not None
         self.face_init_error: Optional[str] = None
         self.last_face_status: str = "not_run"
+        self._face_backend: Optional[str] = None
         self._face_detector = self._build_face_detector()
         self._load_all()
 
@@ -223,16 +224,29 @@ class SkinAnalyzer:
 
     # -- face detection -----------------------------------------------------
     def _build_face_detector(self):
-        if _mp is None:
-            self.face_init_error = "mediapipe not importable"
-            return None
+        # Prefer MediaPipe; fall back to OpenCV's bundled Haar cascade (no extra deps).
+        if _mp is not None:
+            for get_mod in (
+                lambda: _mp.solutions.face_detection,
+                lambda: __import__("mediapipe.python.solutions.face_detection",
+                                   fromlist=["FaceDetection"]),
+            ):
+                try:
+                    det = get_mod().FaceDetection(model_selection=1, min_detection_confidence=0.5)
+                    self._face_backend = "mediapipe"
+                    return det
+                except Exception as e:
+                    self.face_init_error = f"mediapipe {type(e).__name__}: {e}"
         try:
-            return _mp.solutions.face_detection.FaceDetection(
-                model_selection=1, min_detection_confidence=0.5
-            )
+            xml = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+            cc = cv2.CascadeClassifier(xml)
+            if not cc.empty():
+                self._face_backend = "haar"
+                return cc
+            self.face_init_error = (self.face_init_error or "") + " | haar cascade empty"
         except Exception as e:
-            self.face_init_error = f"{type(e).__name__}: {e}"
-            return None
+            self.face_init_error = (self.face_init_error or "") + f" | haar {type(e).__name__}: {e}"
+        return None
 
     def _detect_and_crop_face(self, image_rgb: np.ndarray):
         """Return (face_crop, True) for the largest detected face, expanded to include
@@ -240,29 +254,38 @@ class SkinAnalyzer:
         if self._face_detector is None:
             self.last_face_status = "no_detector"
             return image_rgb, False
+        h, w = image_rgb.shape[:2]
+        box = None  # (bx, by, bw, bh) in pixels
         try:
-            res = self._face_detector.process(image_rgb)
+            if self._face_backend == "mediapipe":
+                res = self._face_detector.process(image_rgb)
+                if res and res.detections:
+                    d = max(res.detections,
+                            key=lambda x: x.location_data.relative_bounding_box.width
+                            * x.location_data.relative_bounding_box.height)
+                    b = d.location_data.relative_bounding_box
+                    box = (b.xmin * w, b.ymin * h, b.width * w, b.height * h)
+            else:  # haar
+                gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
+                faces = self._face_detector.detectMultiScale(
+                    gray, scaleFactor=1.1, minNeighbors=5, minSize=(60, 60))
+                if len(faces):
+                    fx, fy, fw, fh = max(faces, key=lambda r: r[2] * r[3])
+                    box = (float(fx), float(fy), float(fw), float(fh))
         except Exception as e:
             self.last_face_status = f"process_error: {type(e).__name__}: {e}"
             return image_rgb, False
-        if not res or not res.detections:
+        if box is None:
             self.last_face_status = "no_detection"
             return image_rgb, False
-        h, w = image_rgb.shape[:2]
-        d = max(
-            res.detections,
-            key=lambda x: x.location_data.relative_bounding_box.width
-            * x.location_data.relative_bounding_box.height,
-        )
-        bb = d.location_data.relative_bounding_box
-        bx, by, bw, bh = bb.xmin * w, bb.ymin * h, bb.width * w, bb.height * h
+        bx, by, bw, bh = box
         # expand: extra on top (forehead), a bit on sides and chin
         x1 = int(max(0, bx - 0.25 * bw)); x2 = int(min(w, bx + 1.25 * bw))
         y1 = int(max(0, by - 0.45 * bh)); y2 = int(min(h, by + 1.20 * bh))
         if x2 - x1 < 24 or y2 - y1 < 24:
             self.last_face_status = "box_too_small"
             return image_rgb, False
-        self.last_face_status = "ok"
+        self.last_face_status = f"ok:{self._face_backend}"
         return image_rgb[y1:y2, x1:x2], True
 
     # -- inference ----------------------------------------------------------
