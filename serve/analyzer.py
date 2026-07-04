@@ -18,9 +18,9 @@ Any model whose checkpoint is absent is skipped (so partial setups still run) an
 under `_missing`.
 
 Face cropping: every model was trained on tightly aligned face crops (UTKFace, FFHQ,
-CelebAMask, ACNE04). MediaPipe detects + crops the face before inference so real selfies
-match that distribution; if MediaPipe is unavailable or no face is found, we fall back to
-the whole image.
+CelebAMask, ACNE04). A face detector (OpenCV Haar cascade by default; MediaPipe if it
+imports cleanly) crops the face before inference so real selfies match that distribution.
+If no detector is available or no face is found, we fall back to the whole image.
 
 DINOv2 loads its architecture code from torch.hub on first use (needs internet once; the
 repo is then cached). We pass pretrained=False — the fine-tuned weights come from the

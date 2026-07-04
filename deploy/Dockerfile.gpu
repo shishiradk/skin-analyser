@@ -17,9 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Python deps (torch/torchvision already in the CUDA base image).
-# mediapipe (face detection) first; install opencv-python-headless AFTER it so the
-# headless build of cv2 wins (mediapipe pulls opencv-contrib).
-RUN pip install --no-cache-dir mediapipe
+# Face detection uses OpenCV's bundled Haar cascade (no mediapipe — it corrupts cv2).
 RUN pip install --no-cache-dir \
         timm segmentation-models-pytorch opencv-python-headless pillow numpy \
         fastapi "uvicorn[standard]" python-multipart

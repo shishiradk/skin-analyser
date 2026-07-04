@@ -24,9 +24,6 @@ opencv-python-headless>=4.8.0
 Pillow>=10.0.0
 numpy>=1.24.0
 
-# Face detection (crop the face before inference so it matches the aligned training data)
-mediapipe>=0.10.0
-
 # Serving API
 fastapi>=0.110.0
 uvicorn[standard]>=0.27.0
