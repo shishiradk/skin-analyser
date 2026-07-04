@@ -172,6 +172,9 @@ class SkinAnalyzer:
         self.sizes: Dict[str, int] = {}
         self.loaded: List[str] = []
         self.missing: List[str] = []
+        self.mp_available: bool = _mp is not None
+        self.face_init_error: Optional[str] = None
+        self.last_face_status: str = "not_run"
         self._face_detector = self._build_face_detector()
         self._load_all()
 
@@ -221,24 +224,29 @@ class SkinAnalyzer:
     # -- face detection -----------------------------------------------------
     def _build_face_detector(self):
         if _mp is None:
+            self.face_init_error = "mediapipe not importable"
             return None
         try:
             return _mp.solutions.face_detection.FaceDetection(
                 model_selection=1, min_detection_confidence=0.5
             )
-        except Exception:
+        except Exception as e:
+            self.face_init_error = f"{type(e).__name__}: {e}"
             return None
 
     def _detect_and_crop_face(self, image_rgb: np.ndarray):
         """Return (face_crop, True) for the largest detected face, expanded to include
         forehead + chin like the aligned training data; else (image, False)."""
         if self._face_detector is None:
+            self.last_face_status = "no_detector"
             return image_rgb, False
         try:
             res = self._face_detector.process(image_rgb)
-        except Exception:
+        except Exception as e:
+            self.last_face_status = f"process_error: {type(e).__name__}: {e}"
             return image_rgb, False
         if not res or not res.detections:
+            self.last_face_status = "no_detection"
             return image_rgb, False
         h, w = image_rgb.shape[:2]
         d = max(
@@ -252,7 +260,9 @@ class SkinAnalyzer:
         x1 = int(max(0, bx - 0.25 * bw)); x2 = int(min(w, bx + 1.25 * bw))
         y1 = int(max(0, by - 0.45 * bh)); y2 = int(min(h, by + 1.20 * bh))
         if x2 - x1 < 24 or y2 - y1 < 24:
+            self.last_face_status = "box_too_small"
             return image_rgb, False
+        self.last_face_status = "ok"
         return image_rgb[y1:y2, x1:x2], True
 
     # -- inference ----------------------------------------------------------
