@@ -11,7 +11,10 @@ Models served (checkpoint -> architecture):
   acne_severity  acne_severity_dinov2_final.pt DINOv2 ViT-B/14 + MLP head, 4 ordinal grades
   oily_seg       seg_unetpp_final.pt          smp U-Net++ EfficientNet-B4, 3 classes
   age            age_vitb16_final.pt          timm ViT-B/16 ordinal, 101 bins (expected value)
-  wrinkle        wrinkle_efficientv2l_final.pt EfficientNet-V2-L + BN/SiLU head, 4 grades
+  wrinkle        wrinkle_seg_unetpp_final.pt  smp U-Net++ EfficientNet-B4 binary SEGMENTATION
+                                              (nb-06, trained on FFHQ-Wrinkle manual masks,
+                                              val Dice 0.61; severity = mask coverage vs the
+                                              GT-quartile thresholds stored in the checkpoint)
 
 All four classification/seg checkpoints are dicts saved as {'model_state': ..., ...}.
 Any model whose checkpoint is absent is skipped (so partial setups still run) and reported
@@ -88,35 +91,21 @@ class AgeModel(nn.Module):
         return self.head(self.backbone(x))
 
 
-class WrinkleModel(nn.Module):
-    """nb-05 v1. EfficientNet-V2-L + BatchNorm/SiLU head, 4 ordinal severity classes."""
-
-    def __init__(self, num_classes: int = 4):
-        super().__init__()
-        import timm
-
-        self.backbone = timm.create_model(
-            "tf_efficientnetv2_l.in21k", pretrained=False, num_classes=0, global_pool="avg"
-        )
-        d = self.backbone.num_features
-        self.head = nn.Sequential(
-            nn.BatchNorm1d(d),
-            nn.Linear(d, 512),
-            nn.SiLU(),
-            nn.Dropout(0.3),
-            nn.Linear(512, num_classes),
-        )
-
-    def forward(self, x):
-        return self.head(self.backbone(x))
-
-
 def _build_segmenter():
     """nb-02. plain smp U-Net++ EfficientNet-B4, 3 classes (no scse, no boundary head)."""
     import segmentation_models_pytorch as smp
 
     return smp.UnetPlusPlus(
         encoder_name="efficientnet-b4", encoder_weights=None, in_channels=3, classes=3
+    )
+
+
+def _build_wrinkle_segmenter():
+    """nb-06. smp U-Net++ EfficientNet-B4, 1 class (binary wrinkle mask)."""
+    import segmentation_models_pytorch as smp
+
+    return smp.UnetPlusPlus(
+        encoder_name="efficientnet-b4", encoder_weights=None, in_channels=3, classes=1
     )
 
 
@@ -157,9 +146,11 @@ class SkinAnalyzer:
         "oily_seg": (["seg_unetpp_final.pt", "seg_unetpp_best.pt", "segmentation.pth"], 512),
         "age": (["age_vitb16_final.pt", "age_vitb16_last.pt", "age_best.pt",
                  "age_estimator.pth"], 224),
-        "wrinkle": (["wrinkle_efficientv2l_final.pt", "wrinkle_efficientv2l_last.pt",
-                     "wrinkle_best.pt", "wrinkle_detector.pth"], 256),
+        "wrinkle": (["wrinkle_seg_unetpp_final.pt", "wrinkle_seg_unetpp_last.pt",
+                     "wrinkle_seg_best.pt"], 512),
     }
+    # fallback if a checkpoint predates the thresholds (GT coverage quartiles from nb-06)
+    _DEFAULT_WRINKLE_THRESHOLDS = [0.0032, 0.0054, 0.0082]
 
     def __init__(self, checkpoint_dir: str = "checkpoints", device: Optional[str] = None):
         self.dir = Path(checkpoint_dir)
@@ -168,6 +159,7 @@ class SkinAnalyzer:
         self.sizes: Dict[str, int] = {}
         self.loaded: List[str] = []
         self.missing: List[str] = []
+        self.wrinkle_thresholds: List[float] = list(self._DEFAULT_WRINKLE_THRESHOLDS)
         self.face_init_error: Optional[str] = None
         self.last_face_status: str = "not_run"
         self._face_backend: Optional[str] = None
@@ -196,7 +188,7 @@ class SkinAnalyzer:
         if key == "age":
             return AgeModel(max_age=100)
         if key == "wrinkle":
-            return WrinkleModel(num_classes=4)
+            return _build_wrinkle_segmenter()
         raise KeyError(key)
 
     def _load_all(self):
@@ -207,7 +199,11 @@ class SkinAnalyzer:
                 continue
             try:
                 model = self._build(key)
-                sd = _state_dict(torch.load(str(path), map_location="cpu"))
+                ckpt = torch.load(str(path), map_location="cpu")
+                if key == "wrinkle" and isinstance(ckpt, dict):
+                    self.wrinkle_thresholds = list(
+                        ckpt.get("severity_thresholds", self._DEFAULT_WRINKLE_THRESHOLDS))
+                sd = _state_dict(ckpt)
                 model.load_state_dict(sd, strict=True)
                 model.to(self.device).eval()
                 self.models[key] = model
@@ -312,10 +308,7 @@ class SkinAnalyzer:
             r["grade"] = r.pop("class_index")
             out["acne"] = r
         if "wrinkle" in self.models:
-            r = self._classify("wrinkle", face_img, self.WRINKLE_LEVELS)
-            r["severity_class"] = r.pop("class_index")
-            r["experimental"] = True  # proxy-label model — treat as approximate
-            out["wrinkle"] = r
+            out["wrinkle"] = self._wrinkle_from_seg(face_img)
         if "age" in self.models:
             out["age"] = self._estimate_age(face_img)
         if "oily_seg" in self.models:
@@ -341,6 +334,24 @@ class SkinAnalyzer:
         probs = F.softmax(logits, dim=1)[0].cpu()
         bins = torch.arange(probs.shape[0], dtype=torch.float32)
         return {"predicted_age": round(float((probs * bins).sum()), 1), "mae_years": 4.4}
+
+    def _wrinkle_from_seg(self, img: np.ndarray) -> Dict:
+        """Binary wrinkle mask -> pixel coverage -> severity via the checkpoint's
+        GT-quartile thresholds. confidence = mean sigmoid prob over predicted pixels."""
+        x = _preprocess(img, self.sizes["wrinkle"]).to(self.device)
+        prob = torch.sigmoid(self.models["wrinkle"](x))[0, 0]
+        mask = prob > 0.5
+        coverage = float(mask.float().mean())
+        sev = int(np.digitize(coverage, self.wrinkle_thresholds))
+        conf = round(float(prob[mask].mean()), 4) if mask.any() else 1.0 - round(float(prob.max()), 4)
+        return {
+            "severity_class": sev,
+            "label": self.WRINKLE_LEVELS[sev],
+            "coverage_percent": round(coverage * 100, 2),
+            "confidence": conf,
+            "low_confidence": conf < 0.5,
+            "method": "segmentation (Dice 0.61 on FFHQ-Wrinkle manual masks)",
+        }
 
     def _segment(self, img: np.ndarray) -> Dict:
         x = _preprocess(img, self.sizes["oily_seg"]).to(self.device)

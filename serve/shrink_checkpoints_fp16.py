@@ -39,7 +39,10 @@ def main():
             for k, v in sd.items()
         }
         out = os.path.join(DST, name)
-        torch.save({"model_state": half}, out)
+        # carry over non-tensor metadata (e.g. severity_thresholds, dice, acc, mae)
+        meta = {k: v for k, v in ckpt.items()
+                if not torch.is_tensor(v) and not isinstance(v, dict)} if isinstance(ckpt, dict) else {}
+        torch.save({**meta, "model_state": half}, out)
         si, so = os.path.getsize(path), os.path.getsize(out)
         total_in += si
         total_out += so
