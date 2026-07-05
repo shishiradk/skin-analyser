@@ -23,6 +23,8 @@ RUN pip install --no-cache-dir \
         fastapi "uvicorn[standard]" python-multipart
 
 COPY serve/ ./serve/
+# YuNet face-detection ONNX (~230 KB, opencv_zoo) — analyzer prefers it over Haar
+COPY models/yunet.onnx ./models/yunet.onnx
 
 # Pre-cache the DINOv2 hub code at build time so the container needs NO internet
 # at runtime (pretrained=False -> no 330 MB download, just the repo code).

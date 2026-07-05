@@ -23,6 +23,8 @@ RUN pip install --no-cache-dir \
 RUN python -c "import cv2, os; assert hasattr(cv2, 'CascadeClassifier'); assert os.path.exists(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml'); print('cv2 OK', cv2.__version__)"
 
 COPY serve/ ./serve/
+# YuNet face-detection ONNX (~230 KB, opencv_zoo) — analyzer prefers it over Haar
+COPY models/yunet.onnx ./models/yunet.onnx
 
 # Pre-cache the DINOv2 hub code at build (pretrained=False -> repo code only, no 330 MB download)
 RUN python -c "import torch; torch.hub.load('facebookresearch/dinov2','dinov2_vitb14',pretrained=False,verbose=False)" || true

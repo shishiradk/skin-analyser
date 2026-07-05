@@ -4,6 +4,8 @@ checkpoints_fp16/
 *.pt
 *.pth
 *.onnx
+# exception: tiny YuNet face-detection model ships with the repo
+!models/yunet.onnx
 
 # ---- Data (downloaded on Kaggle, never committed) ----
 data/

@@ -18,9 +18,9 @@ Any model whose checkpoint is absent is skipped (so partial setups still run) an
 under `_missing`.
 
 Face cropping: every model was trained on tightly aligned face crops (UTKFace, FFHQ,
-CelebAMask, ACNE04). A face detector (OpenCV Haar cascade by default; MediaPipe if it
-imports cleanly) crops the face before inference so real selfies match that distribution.
-If no detector is available or no face is found, we fall back to the whole image.
+CelebAMask, ACNE04). A face detector crops the face before inference so real selfies match
+that distribution. Backend order: YuNet DNN (cv2.FaceDetectorYN + models/yunet.onnx —
+robust to angled faces) -> Haar cascade (bundled with cv2, frontal-only) -> whole image.
 
 DINOv2 loads its architecture code from torch.hub on first use (needs internet once; the
 repo is then cached). We pass pretrained=False — the fine-tuned weights come from the
@@ -28,6 +28,7 @@ checkpoint, not the 330 MB pretrained download.
 """
 from __future__ import annotations
 
+import os
 import warnings
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -37,11 +38,6 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-
-try:
-    import mediapipe as _mp
-except Exception:  # mediapipe optional — falls back to whole-image inference
-    _mp = None
 
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
@@ -172,7 +168,6 @@ class SkinAnalyzer:
         self.sizes: Dict[str, int] = {}
         self.loaded: List[str] = []
         self.missing: List[str] = []
-        self.mp_available: bool = _mp is not None
         self.face_init_error: Optional[str] = None
         self.last_face_status: str = "not_run"
         self._face_backend: Optional[str] = None
@@ -223,20 +218,30 @@ class SkinAnalyzer:
                 self.missing.append(key)
 
     # -- face detection -----------------------------------------------------
+    @staticmethod
+    def _find_yunet_onnx() -> Optional[str]:
+        cands = [
+            os.environ.get("YUNET_ONNX", ""),
+            "models/yunet.onnx",
+            str(Path(__file__).resolve().parent.parent / "models" / "yunet.onnx"),
+        ]
+        for c in cands:
+            if c and os.path.isfile(c):
+                return c
+        return None
+
     def _build_face_detector(self):
-        # Prefer MediaPipe; fall back to OpenCV's bundled Haar cascade (no extra deps).
-        if _mp is not None:
-            for get_mod in (
-                lambda: _mp.solutions.face_detection,
-                lambda: __import__("mediapipe.python.solutions.face_detection",
-                                   fromlist=["FaceDetection"]),
-            ):
-                try:
-                    det = get_mod().FaceDetection(model_selection=1, min_detection_confidence=0.5)
-                    self._face_backend = "mediapipe"
-                    return det
-                except Exception as e:
-                    self.face_init_error = f"mediapipe {type(e).__name__}: {e}"
+        # Prefer YuNet DNN (robust to angled faces); fall back to Haar (frontal-only).
+        onnx = self._find_yunet_onnx()
+        if onnx and hasattr(cv2, "FaceDetectorYN"):
+            try:
+                det = cv2.FaceDetectorYN.create(onnx, "", (320, 320), score_threshold=0.6)
+                self._face_backend = "yunet"
+                return det
+            except Exception as e:
+                self.face_init_error = f"yunet {type(e).__name__}: {e}"
+        elif not onnx:
+            self.face_init_error = "yunet onnx not found"
         try:
             xml = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
             cc = cv2.CascadeClassifier(xml)
@@ -257,14 +262,15 @@ class SkinAnalyzer:
         h, w = image_rgb.shape[:2]
         box = None  # (bx, by, bw, bh) in pixels
         try:
-            if self._face_backend == "mediapipe":
-                res = self._face_detector.process(image_rgb)
-                if res and res.detections:
-                    d = max(res.detections,
-                            key=lambda x: x.location_data.relative_bounding_box.width
-                            * x.location_data.relative_bounding_box.height)
-                    b = d.location_data.relative_bounding_box
-                    box = (b.xmin * w, b.ymin * h, b.width * w, b.height * h)
+            if self._face_backend == "yunet":
+                bgr = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR)
+                scale = 640.0 / max(h, w) if max(h, w) > 640 else 1.0
+                small = cv2.resize(bgr, (int(w * scale), int(h * scale))) if scale < 1.0 else bgr
+                self._face_detector.setInputSize((small.shape[1], small.shape[0]))
+                _, faces = self._face_detector.detect(small)
+                if faces is not None and len(faces):
+                    f = max(faces, key=lambda r: r[2] * r[3])
+                    box = (f[0] / scale, f[1] / scale, f[2] / scale, f[3] / scale)
             else:  # haar
                 gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
                 faces = self._face_detector.detectMultiScale(

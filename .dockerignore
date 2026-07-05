@@ -3,6 +3,7 @@
 *
 !serve/
 !checkpoints/
+!models/yunet.onnx
 
 # even within those, drop caches / unused files
 **/__pycache__/
