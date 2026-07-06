@@ -23,8 +23,8 @@ curl -F "file=@face.jpg" https://shishir11-skin-analyser-api.hf.space/analyze
 | 1 | **Acne severity** | DINOv2 ViT-B/14 + MLP | grade 0–3 | **83.5%** exact · **100%** within-1 grade |
 | 2 | **Oily regions** | U-Net++ / EfficientNet-B4 | 3-class pixel mask | **mIoU 0.932** |
 | 3 | **Skin type** | DINOv2 ViT-B/14 + MLP | oily / dry / normal | **90.95%** accuracy |
-| 4 | **Age** | ViT-B/16 ordinal (soft-label) | age in years | **MAE 4.40 y** |
-| 5 | **Wrinkle severity** | EfficientNet-V2-L + ordinal head | grade 0–3 | ~**76%** exact · ~**99.6%** within-1 |
+| 4 | **Age** | VOLO-d1 + MiVOLO init, ordinal (soft-label) | age in years | **MAE 4.23 y** |
+| 5 | **Wrinkles** | U-Net++ / EfficientNet-B4 **segmentation** | pixel mask → severity 0–3 | **Dice 0.611** on human-annotated masks |
 
 Every model was fine-tuned from a strong pretrained backbone on free Kaggle T4 GPUs.
 Full training write-ups (cell by cell) are in [`docs/`](docs/).
@@ -53,8 +53,8 @@ Full training write-ups (cell by cell) are in [`docs/`](docs/).
                          │      ├── DINOv2 ViT-B/14   → skin type       │
                          │      ├── DINOv2 ViT-B/14   → acne severity   │
                          │      ├── U-Net++ EffNet-B4 → oily regions    │
-                         │      ├── ViT-B/16 ordinal  → age             │
-                         │      └── EfficientNet-V2-L → wrinkle         │
+                         │      ├── VOLO-d1 (MiVOLO)  → age             │
+                         │      └── U-Net++ EffNet-B4 → wrinkle mask    │
                          │      ▼                                       │
                          │  one JSON report  ◀── runs on CPU (~4 s)     │
                          └─────────────────────────────────────────────┘

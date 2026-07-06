@@ -10,7 +10,9 @@ Models served (checkpoint -> architecture):
   skin_type      classifier_dinov2_final.pt   DINOv2 ViT-B/14 + MLP head, 3 classes
   acne_severity  acne_severity_dinov2_final.pt DINOv2 ViT-B/14 + MLP head, 4 ordinal grades
   oily_seg       seg_unetpp_final.pt          smp U-Net++ EfficientNet-B4, 3 classes
-  age            age_vitb16_final.pt          timm ViT-B/16 ordinal, 101 bins (expected value)
+  age            age_volo_mivolo_final.pt     timm volo_d1_224 (MiVOLO init) ordinal, 101 bins,
+                                              expected-value decode — MAE 4.23y (ViT-B/16
+                                              v1 ckpt still loads as fallback)
   wrinkle        wrinkle_seg_unetpp_final.pt  smp U-Net++ EfficientNet-B4 binary SEGMENTATION
                                               (nb-06, trained on FFHQ-Wrinkle manual masks,
                                               val Dice 0.61; severity = mask coverage vs the
@@ -70,15 +72,16 @@ class DINOv2Classifier(nn.Module):
 
 
 class AgeModel(nn.Module):
-    """nb-04. timm ViT-B/16 (augreg_in21k) + ordinal head over 101 age bins."""
+    """Ordinal head over 101 age bins on a timm backbone.
+    v2 (nb-04-v2, deployed): volo_d1_224 + MiVOLO init, 384-d — MAE 4.23y.
+    v1 (nb-04): vit_base_patch16_224.augreg_in21k, 768-d — MAE 4.40y (fallback)."""
 
-    def __init__(self, max_age: int = 100, embed_dim: int = 768):
+    def __init__(self, backbone_name: str = "volo_d1_224", embed_dim: int = 384,
+                 max_age: int = 100):
         super().__init__()
         import timm
 
-        self.backbone = timm.create_model(
-            "vit_base_patch16_224.augreg_in21k", pretrained=False, num_classes=0
-        )
+        self.backbone = timm.create_model(backbone_name, pretrained=False, num_classes=0)
         self.head = nn.Sequential(
             nn.LayerNorm(embed_dim),
             nn.Linear(embed_dim, 256),
@@ -144,8 +147,8 @@ class SkinAnalyzer:
         "acne_severity": (["acne_severity_dinov2_final.pt", "acne_severity_dinov2_last.pt",
                            "acne_severity_dinov2_best.pt"], 224),
         "oily_seg": (["seg_unetpp_final.pt", "seg_unetpp_best.pt", "segmentation.pth"], 512),
-        "age": (["age_vitb16_final.pt", "age_vitb16_last.pt", "age_best.pt",
-                 "age_estimator.pth"], 224),
+        "age": (["age_volo_mivolo_final.pt", "age_volo_mivolo_last.pt",
+                 "age_vitb16_final.pt", "age_vitb16_last.pt"], 224),
         "wrinkle": (["wrinkle_seg_unetpp_final.pt", "wrinkle_seg_unetpp_last.pt",
                      "wrinkle_seg_best.pt"], 512),
     }
@@ -178,7 +181,7 @@ class SkinAnalyzer:
                 return hits[0]
         return None
 
-    def _build(self, key: str) -> nn.Module:
+    def _build(self, key: str, path: Optional[Path] = None) -> nn.Module:
         if key == "skin_type":
             return DINOv2Classifier(num_classes=3)
         if key == "acne_severity":
@@ -186,7 +189,10 @@ class SkinAnalyzer:
         if key == "oily_seg":
             return _build_segmenter()
         if key == "age":
-            return AgeModel(max_age=100)
+            # arch is determined by which checkpoint was found
+            if path is not None and "vitb16" in path.name.lower():
+                return AgeModel("vit_base_patch16_224.augreg_in21k", embed_dim=768)
+            return AgeModel("volo_d1_224", embed_dim=384)
         if key == "wrinkle":
             return _build_wrinkle_segmenter()
         raise KeyError(key)
@@ -198,7 +204,7 @@ class SkinAnalyzer:
                 self.missing.append(key)
                 continue
             try:
-                model = self._build(key)
+                model = self._build(key, path)
                 ckpt = torch.load(str(path), map_location="cpu")
                 if key == "wrinkle" and isinstance(ckpt, dict):
                     self.wrinkle_thresholds = list(
@@ -333,7 +339,7 @@ class SkinAnalyzer:
         logits = self.models["age"](x)
         probs = F.softmax(logits, dim=1)[0].cpu()
         bins = torch.arange(probs.shape[0], dtype=torch.float32)
-        return {"predicted_age": round(float((probs * bins).sum()), 1), "mae_years": 4.4}
+        return {"predicted_age": round(float((probs * bins).sum()), 1), "mae_years": 4.23}
 
     def _wrinkle_from_seg(self, img: np.ndarray) -> Dict:
         """Binary wrinkle mask -> pixel coverage -> severity via the checkpoint's
