@@ -24,7 +24,7 @@ curl -F "file=@face.jpg" https://shishir11-skin-analyser-api.hf.space/analyze
 | 2 | **Oily regions** | U-Net++ / EfficientNet-B4 | 3-class pixel mask | **mIoU 0.932** |
 | 3 | **Skin type** | DINOv2 ViT-B/14 + MLP | oily / dry / normal | **90.95%** accuracy |
 | 4 | **Age** | VOLO-d1 + MiVOLO init, ordinal (soft-label) | age in years | **MAE 4.23 y** |
-| 5 | **Wrinkles** | U-Net++ / EfficientNet-B4 **segmentation** | pixel mask → severity 0–3 | **Dice 0.611** on human-annotated masks |
+| 5 | **Wrinkles** | U-Net++ / EfficientNet-B4 **segmentation** @1024px | pixel mask → severity 0–3 | **Dice 0.632** on human-annotated masks · 95.5% within-1 severity |
 
 Every model was fine-tuned from a strong pretrained backbone on free Kaggle T4 GPUs.
 Full training write-ups (cell by cell) are in [`docs/`](docs/).

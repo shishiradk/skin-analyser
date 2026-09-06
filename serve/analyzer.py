@@ -13,10 +13,12 @@ Models served (checkpoint -> architecture):
   age            age_volo_mivolo_final.pt     timm volo_d1_224 (MiVOLO init) ordinal, 101 bins,
                                               expected-value decode — MAE 4.23y (ViT-B/16
                                               v1 ckpt still loads as fallback)
-  wrinkle        wrinkle_seg_unetpp_final.pt  smp U-Net++ EfficientNet-B4 binary SEGMENTATION
-                                              (nb-06, trained on FFHQ-Wrinkle manual masks,
-                                              val Dice 0.61; severity = mask coverage vs the
-                                              GT-quartile thresholds stored in the checkpoint)
+  wrinkle        wrinkle_seg_1024_final.pt    smp U-Net++ EfficientNet-B4 binary SEGMENTATION
+                                              (nb-06 @1024px native res, FFHQ-Wrinkle manual
+                                              masks, val Dice 0.632 / severity 60.5% exact,
+                                              95.5% within-1; severity = mask coverage vs the
+                                              GT-quartile thresholds stored in the checkpoint;
+                                              the older 512px ckpt still loads as fallback)
 
 All four classification/seg checkpoints are dicts saved as {'model_state': ..., ...}.
 Any model whose checkpoint is absent is skipped (so partial setups still run) and reported
@@ -149,8 +151,8 @@ class SkinAnalyzer:
         "oily_seg": (["seg_unetpp_final.pt", "seg_unetpp_best.pt", "segmentation.pth"], 512),
         "age": (["age_volo_mivolo_final.pt", "age_volo_mivolo_last.pt",
                  "age_vitb16_final.pt", "age_vitb16_last.pt"], 224),
-        "wrinkle": (["wrinkle_seg_unetpp_final.pt", "wrinkle_seg_unetpp_last.pt",
-                     "wrinkle_seg_best.pt"], 512),
+        "wrinkle": (["wrinkle_seg_1024_final.pt", "wrinkle_seg_unetpp_final.pt",
+                     "wrinkle_seg_unetpp_last.pt", "wrinkle_seg_best.pt"], 512),
     }
     # fallback if a checkpoint predates the thresholds (GT coverage quartiles from nb-06)
     _DEFAULT_WRINKLE_THRESHOLDS = [0.0032, 0.0054, 0.0082]
@@ -209,6 +211,9 @@ class SkinAnalyzer:
                 if key == "wrinkle" and isinstance(ckpt, dict):
                     self.wrinkle_thresholds = list(
                         ckpt.get("severity_thresholds", self._DEFAULT_WRINKLE_THRESHOLDS))
+                # the 1024-native retrain must also be served at 1024 (train/serve match)
+                if key == "wrinkle" and "1024" in path.name:
+                    size = 1024
                 sd = _state_dict(ckpt)
                 model.load_state_dict(sd, strict=True)
                 model.to(self.device).eval()
@@ -356,7 +361,7 @@ class SkinAnalyzer:
             "coverage_percent": round(coverage * 100, 2),
             "confidence": conf,
             "low_confidence": conf < 0.5,
-            "method": "segmentation (Dice 0.61 on FFHQ-Wrinkle manual masks)",
+            "method": "segmentation (Dice 0.63 @1024px, FFHQ-Wrinkle manual masks)",
         }
 
     def _segment(self, img: np.ndarray) -> Dict:
