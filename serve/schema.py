@@ -63,7 +63,21 @@ MODEL_CARD: Dict[str, Dict[str, str]] = {
         "architecture": "VOLO-d1 (MiVOLO init), ordinal 101-bin, expected-value decode",
         "validation": "MAE 4.23 years (RMSE 6.20, within-5y 69.5%)",
         "label_provenance": "REAL human labels (UTKFace, 23,708 images)",
-        "limits": "+/-4 years typical error; do not present a decimal as precision.",
+        "limits": "Error is NOT uniform. Measured on the 3,556-image held-out split "
+                  "(notebooks/08-age-fairness-audit.ipynb): MAE rises from ~3.1y in the 20s to "
+                  "~6.3y past 40 and 8.6y at 90+, and the model regresses to the mean - it reads "
+                  "young faces older and old faces younger. A measured demographic gap also "
+                  "exists; see `fairness`.",
+        "fairness": "Audited, not assumed. Max-min MAE gap across UTKFace's annotator-assigned "
+                    "race groups: 1.51y (Black 4.72y worst, Asian 3.21y best; bootstrap 95% CI on "
+                    "the gap [1.00, 2.07], and the best/worst group CIs do not overlap). Gender "
+                    "gap 0.47y (Male 4.45y, Female 3.98y). Those groups differ in age composition, "
+                    "which is the obvious confound - but age-standardising only narrows the race "
+                    "gap to ~1.30y (point estimate, no CI, and it covers just 71% of the age "
+                    "distribution for the Asian group), so age composition does NOT explain it "
+                    "away. This is evidence worth investigating, NOT proof of unfairness: UTKFace "
+                    "'race' is an annotator label rather than skin tone, group sizes differ, and "
+                    "label noise may itself differ by group.",
     },
     "t_zone": {
         "name": "T-zone / facial regions",
@@ -75,6 +89,40 @@ MODEL_CARD: Dict[str, Dict[str, str]] = {
                   "NOT a measurement of oiliness. For skin type, read the skin_type metric.",
     },
 }
+
+
+# Per-decade MAE measured on the held-out split by notebooks/08-age-fairness-audit.ipynb.
+# Reporting the global 4.23y for every face overstates precision for a 25-year-old and
+# understates it badly for a 70-year-old, so uncertainty is conditioned on the prediction.
+# Keys are the decade floor of the TRUE age; see _age_uncertainty for why that matters.
+AGE_MAE_BY_DECADE: Dict[int, float] = {
+    0: 1.82, 10: 3.42, 20: 3.14, 30: 4.58, 40: 6.12,
+    50: 6.21, 60: 6.31, 70: 6.20, 80: 6.02, 90: 8.60,
+}
+AGE_DECADE_UNDERPOWERED = {80, 90}   # n=70 and n=32 in the audit - wide CIs
+
+
+def _age_uncertainty(predicted_years: float) -> Dict[str, Any]:
+    """Uncertainty for THIS prediction, not the dataset average.
+
+    Honest caveat baked into the basis string: the audit measured MAE per TRUE-age decade, but
+    at inference we only have the PREDICTED age to index with. Because the model regresses to
+    the mean, a face predicted at 45 may truly be 60 - so at the extremes this lookup is an
+    approximation that, if anything, understates the error. It is still much closer than
+    quoting 4.23y for everyone.
+    """
+    d = int(max(0, min(90, int(predicted_years) // 10 * 10)))
+    mae = AGE_MAE_BY_DECADE.get(d, 4.23)
+    return {
+        "uncertainty": round(mae),
+        "uncertainty_basis": (
+            f"validation MAE for the {d}-{d + 9} age band ({mae:.2f}y), not the global 4.23y. "
+            "Indexed by the PREDICTED decade, so it is approximate at the extremes where the "
+            "model regresses to the mean."
+            + (" This band was underpowered in the audit (n<100) - treat it as indicative."
+               if d in AGE_DECADE_UNDERPOWERED else "")
+        ),
+    }
 
 
 def _band(score: float, labels: List[str]) -> str:
@@ -188,13 +236,16 @@ def normalise(raw: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(g, dict):
         yrs = g.get("predicted_age")
         mae = g.get("mae_years")
+        val = round(float(yrs)) if isinstance(yrs, (int, float)) else None
+        unc = (_age_uncertainty(float(yrs)) if isinstance(yrs, (int, float))
+               else {"uncertainty": round(float(mae)) if isinstance(mae, (int, float)) else None,
+                     "uncertainty_basis": "global validation MAE of the deployed checkpoint"})
         metrics.append(_metric(
             "age", "scalar",
-            value=round(float(yrs)) if isinstance(yrs, (int, float)) else None,
+            value=val,
             unit="years",
-            # the model's own MAE is the only honest uncertainty we can attach
-            uncertainty=round(float(mae)) if isinstance(mae, (int, float)) else None,
-            uncertainty_basis="validation MAE of the deployed checkpoint",
+            **unc,
+            global_mae_years=mae,
             basis="expected value over 101 age bins; rounded - a decimal would imply precision "
                   "this model does not have",
         ))
