@@ -40,3 +40,7 @@ kaggle.json
 .gemini/
 .gortex/
 .claude/
+
+# ---- Evaluation photos (biometric data; never commit) ----
+eval/images/
+eval/images_*/
