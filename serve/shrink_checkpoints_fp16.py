@@ -27,6 +27,15 @@ def get_sd(ckpt):
     return ckpt
 
 
+def sd_key(ckpt):
+    """The key holding the weights, or None if `ckpt` IS the state dict."""
+    if isinstance(ckpt, dict):
+        for k in ("model_state", "model_state_dict", "state_dict"):
+            if k in ckpt and isinstance(ckpt[k], dict):
+                return k
+    return None
+
+
 def main():
     os.makedirs(DST, exist_ok=True)
     total_in = total_out = 0
@@ -39,14 +48,25 @@ def main():
             for k, v in sd.items()
         }
         out = os.path.join(DST, name)
-        # carry over non-tensor metadata (e.g. severity_thresholds, dice, acc, mae)
-        meta = {k: v for k, v in ckpt.items()
-                if not torch.is_tensor(v) and not isinstance(v, dict)} if isinstance(ckpt, dict) else {}
+        # Carry over EVERY key that is not the weights: thresholds, metrics, provenance.
+        #
+        # This used to drop `isinstance(v, dict)` wholesale. That was invisible for the models
+        # deployed at the time - the wrinkle checkpoint stores `severity_thresholds` as a LIST,
+        # so it survived - but it silently deleted the confound head's `thresholds`,
+        # `derived_thresholds`, `derived_flags`, `pos_rates` and `metrics`, which are dicts.
+        # The dangerous part was what it KEPT: `ship_makeup` is a bool, so the safety flag
+        # survived while every operating threshold beside it vanished. A checkpoint that looks
+        # correctly gated and has no thresholds is worse than one that fails to load.
+        k = sd_key(ckpt)
+        meta = {kk: vv for kk, vv in ckpt.items() if kk != k} if k is not None else {}
         torch.save({**meta, "model_state": half}, out)
         si, so = os.path.getsize(path), os.path.getsize(out)
         total_in += si
         total_out += so
+        # Report metadata carried, so a silent drop can never go unnoticed again.
+        carried = ",".join(sorted(meta)) or "(none)"
         print(f"{name:32s} {si/1e6:7.1f}MB -> {so/1e6:7.1f}MB  ({len(half)} tensors)")
+        print(f"{'':32s} metadata carried: {carried}")
     print(f"{'TOTAL':32s} {total_in/1e6:7.1f}MB -> {total_out/1e6:7.1f}MB")
 
 

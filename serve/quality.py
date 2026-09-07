@@ -319,10 +319,25 @@ def _check_face_size(box: Optional[FaceBox]) -> Dict[str, Any]:
     return _check("face_size", passed, score, f"{int(round(px))} px", hint)
 
 
-def _check_sharpness(crop_gray: Optional[np.ndarray], on_face: bool) -> Dict[str, Any]:
+def _check_sharpness(crop_gray: Optional[np.ndarray], on_face: bool,
+                     native_long_side: Optional[int] = None) -> Dict[str, Any]:
     """Variance of the Laplacian on the resolution-normalised grayscale face crop. The crop is
     resampled to LAPLACIAN_NORM_SIDE in BOTH directions before measuring (see the module
-    docstring), so the threshold means the same thing on a 12MP phone and a 640px webcam."""
+    docstring), so one scale covers a 12MP phone and a 640px webcam.
+
+    WHAT THIS CANNOT DO, and why the hint depends on the crop size.
+    Upsampling invents no high-frequency content, so a crop smaller than LAPLACIAN_NORM_SIDE
+    loses variance no matter how well focused it was. Measured on synthetic tack-sharp face
+    texture through this exact code path: 512px native -> var 282, 400px -> 49, 320px -> 22,
+    224px -> 5. FACE_PX_PASS is 224, so at the smallest face `face_size` accepts, sharpness
+    CANNOT reach SHARP_PASS (80) and does not even clear SHARP_ZERO (30) - it scores 0.
+
+    The measurement is still the one we want (a 224px face really does carry less usable
+    detail, and the wrinkle segmenter really does need 1-3px ridges). What was wrong was the
+    ADVICE: telling someone whose photo is perfectly still and in focus to "hold still / tap
+    to focus" sends them to fix a problem they do not have. Below the normalisation side the
+    binding constraint is resolution, so say that instead.
+    """
     if crop_gray is None or crop_gray.size == 0:
         return _check("sharpness", False, 0.0, "unknown",
                       "Hold still / tap to focus - the image is blurry")
@@ -330,9 +345,17 @@ def _check_sharpness(crop_gray: Optional[np.ndarray], on_face: bool) -> Dict[str
     var = float(lap.var()) if lap.size else 0.0
     score = _pass_ramp(var, SHARP_ZERO, SHARP_PASS, SHARP_FULL)
     passed = var >= SHARP_PASS
-    hint = ("Hold still / tap to focus - the image is blurry" if not passed
-            else "Hold still and tap to focus before shooting") + _whole_frame_note(on_face)
-    return _check("sharpness", passed, score, f"{int(round(var))}", hint)
+    # An upsampled crop is resolution-limited, not necessarily blurry - and the two have
+    # different remedies. Only claim "blurry" when the crop was big enough to tell.
+    upsampled = (native_long_side is not None and 0 < native_long_side < LAPLACIAN_NORM_SIDE)
+    if passed:
+        hint = "Hold still and tap to focus before shooting"
+    elif upsampled:
+        hint = ("Move closer or use a higher-resolution camera - the face is too small to "
+                "measure fine detail, so this cannot pass however sharp the photo is")
+    else:
+        hint = "Hold still / tap to focus - the image is blurry"
+    return _check("sharpness", passed, score, f"{int(round(var))}", hint + _whole_frame_note(on_face))
 
 
 def _check_exposure(crop_rgb: Optional[np.ndarray], crop_gray: Optional[np.ndarray],
@@ -513,6 +536,9 @@ def assess(image_rgb: np.ndarray,
         # One grayscale conversion, resolution-normalised BOTH ways, shared by sharpness and
         # exposure. Down-only normalisation scored small crops on a different (easier) scale
         # than large ones - backwards, since a small crop is the less trustworthy input.
+        # Remembered BEFORE normalisation: below LAPLACIAN_NORM_SIDE the sharpness number is
+        # resolution-bound rather than focus-bound, and the two need different advice.
+        native_long = int(max(crop_rgb.shape[0], crop_rgb.shape[1])) if crop_rgb is not None else 0
         try:
             gray = cv2.cvtColor(np.ascontiguousarray(crop_rgb), cv2.COLOR_RGB2GRAY)
             long_side = max(gray.shape[0], gray.shape[1])
@@ -528,7 +554,7 @@ def assess(image_rgb: np.ndarray,
         checks: List[Dict[str, Any]] = [
             _check_face(box, face_found),
             _check_face_size(box),
-            _check_sharpness(gray, on_face),
+            _check_sharpness(gray, on_face, native_long),
             _check_exposure(crop_rgb, gray, on_face),
             _check_frontality(box),
             _check_framing(box, w, h),
