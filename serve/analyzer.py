@@ -46,6 +46,11 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+try:                      # package import (uvicorn serve.api:app)
+    from . import quality
+except ImportError:       # flat/script import
+    import quality
+
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
@@ -165,6 +170,7 @@ class SkinAnalyzer:
         self.loaded: List[str] = []
         self.missing: List[str] = []
         self.wrinkle_thresholds: List[float] = list(self._DEFAULT_WRINKLE_THRESHOLDS)
+        self.age_mae_years: float = 4.23   # overwritten per the age ckpt actually loaded
         self.face_init_error: Optional[str] = None
         self.last_face_status: str = "not_run"
         self._face_backend: Optional[str] = None
@@ -214,6 +220,9 @@ class SkinAnalyzer:
                 # the 1024-native retrain must also be served at 1024 (train/serve match)
                 if key == "wrinkle" and "1024" in path.name:
                     size = 1024
+                # report the MAE belonging to the checkpoint that actually loaded
+                if key == "age":
+                    self.age_mae_years = 4.40 if "vitb16" in path.name.lower() else 4.23
                 sd = _state_dict(ckpt)
                 model.load_state_dict(sd, strict=True)
                 model.to(self.device).eval()
@@ -261,11 +270,16 @@ class SkinAnalyzer:
         return None
 
     def _detect_and_crop_face(self, image_rgb: np.ndarray):
-        """Return (face_crop, True) for the largest detected face, expanded to include
-        forehead + chin like the aligned training data; else (image, False)."""
+        """Return (face_crop, found, box) for the largest detected face, expanded to include
+        forehead + chin like the aligned training data; else (image, False, None).
+
+        `box` is the RAW detector box (x, y, w, h) in ORIGINAL-image pixels — NOT the expanded
+        crop. It is returned rather than stashed on self because FastAPI runs the sync analyze()
+        in a threadpool, so an instance attribute would leak across concurrent requests.
+        """
         if self._face_detector is None:
             self.last_face_status = "no_detector"
-            return image_rgb, False
+            return image_rgb, False, None
         h, w = image_rgb.shape[:2]
         box = None  # (bx, by, bw, bh) in pixels
         try:
@@ -287,19 +301,19 @@ class SkinAnalyzer:
                     box = (float(fx), float(fy), float(fw), float(fh))
         except Exception as e:
             self.last_face_status = f"process_error: {type(e).__name__}: {e}"
-            return image_rgb, False
+            return image_rgb, False, None
         if box is None:
             self.last_face_status = "no_detection"
-            return image_rgb, False
+            return image_rgb, False, None
         bx, by, bw, bh = box
         # expand: extra on top (forehead), a bit on sides and chin
         x1 = int(max(0, bx - 0.25 * bw)); x2 = int(min(w, bx + 1.25 * bw))
         y1 = int(max(0, by - 0.45 * bh)); y2 = int(min(h, by + 1.20 * bh))
         if x2 - x1 < 24 or y2 - y1 < 24:
             self.last_face_status = "box_too_small"
-            return image_rgb, False
+            return image_rgb, False, None
         self.last_face_status = f"ok:{self._face_backend}"
-        return image_rgb[y1:y2, x1:x2], True
+        return image_rgb[y1:y2, x1:x2], True, (float(bx), float(by), float(bw), float(bh))
 
     # -- inference ----------------------------------------------------------
     @torch.no_grad()
@@ -308,8 +322,12 @@ class SkinAnalyzer:
             image_rgb = np.clip(image_rgb, 0, 255).astype(np.uint8)
         # Crop to the detected face so each model sees an aligned face like its training
         # data; fall back to the whole image when no face is found.
-        face_img, face_found = self._detect_and_crop_face(image_rgb)
+        face_img, face_found, face_box = self._detect_and_crop_face(image_rgb)
         out: Dict = {"status": "success", "face_detected": face_found,
+                     # assessed on the ORIGINAL upload (the geometric checks need original
+                     # pixels), using the box this same detection produced — so the quality
+                     # gate and the models can never disagree about which face was analysed.
+                     "image_quality": quality.assess(image_rgb, face_box, face_found),
                      "_loaded": list(self.loaded), "_missing": list(self.missing)}
 
         if "skin_type" in self.models:
@@ -344,7 +362,9 @@ class SkinAnalyzer:
         logits = self.models["age"](x)
         probs = F.softmax(logits, dim=1)[0].cpu()
         bins = torch.arange(probs.shape[0], dtype=torch.float32)
-        return {"predicted_age": round(float((probs * bins).sum()), 1), "mae_years": 4.23}
+        return {"predicted_age": round(float((probs * bins).sum()), 1),
+                # report the MAE of whichever checkpoint actually loaded, not a constant
+                "mae_years": self.age_mae_years}
 
     def _wrinkle_from_seg(self, img: np.ndarray) -> Dict:
         """Binary wrinkle mask -> pixel coverage -> severity via the checkpoint's
@@ -353,28 +373,62 @@ class SkinAnalyzer:
         prob = torch.sigmoid(self.models["wrinkle"](x))[0, 0]
         mask = prob > 0.5
         coverage = float(mask.float().mean())
-        sev = int(np.digitize(coverage, self.wrinkle_thresholds))
-        conf = round(float(prob[mask].mean()), 4) if mask.any() else 1.0 - round(float(prob.max()), 4)
+        # thresholds come verbatim from the checkpoint — validate before indexing WRINKLE_LEVELS,
+        # or a malformed ckpt turns every /analyze into a 500
+        thr = self.wrinkle_thresholds
+        if not (isinstance(thr, (list, tuple)) and len(thr) == len(self.WRINKLE_LEVELS) - 1
+                and all(isinstance(t, (int, float)) for t in thr)):
+            warnings.warn(f"[wrinkle] bad severity_thresholds {thr!r}; using defaults")
+            thr = self._DEFAULT_WRINKLE_THRESHOLDS
+        sev = int(np.clip(np.digitize(coverage, thr), 0, len(self.WRINKLE_LEVELS) - 1))
+        # NB: this field carries two different quantities on the same scale, so say which.
+        # It is a mask statistic, NOT a calibrated class confidence — this is a segmenter.
+        if mask.any():
+            conf = round(float(prob[mask].mean()), 4)
+            basis = "mean sigmoid probability over predicted wrinkle pixels"
+        else:
+            conf = 1.0 - round(float(prob.max()), 4)
+            basis = "1 - max sigmoid probability (empty mask: no pixel exceeded 0.5)"
         return {
             "severity_class": sev,
             "label": self.WRINKLE_LEVELS[sev],
             "coverage_percent": round(coverage * 100, 2),
             "confidence": conf,
+            "confidence_basis": basis,
             "low_confidence": conf < 0.5,
             "method": "segmentation (Dice 0.63 @1024px, FFHQ-Wrinkle manual masks)",
         }
 
     def _segment(self, img: np.ndarray) -> Dict:
+        """Anatomical T-zone / facial-region segmentation.
+
+        HONEST SCOPE: this model was trained on labels SYNTHESIZED by a geometric rule
+        ("top 35% of the CelebAMask skin bbox + the nose = t_zone"). Its mIoU 0.932 measures
+        how faithfully it reproduces that rule — it has never seen a sebum, shine or oiliness
+        label, so nothing here is a measurement of oil.
+
+        It therefore reports region GEOMETRY only. Two deliberate changes from the earlier
+        version, both to stop it lying:
+          * the old `oily_percentage` was t_zone + general_oily, i.e. every non-background
+            pixel — which is just "how much of the frame is face", a function of how tightly
+            the detector cropped. Measured live it sat in a 31-36% band for every face and
+            flipped the verdict on ~2pp of framing. Replaced by a FACE-RELATIVE ratio.
+          * the old `skin_type_from_segmentation` disagreed with the real DINOv2 skin-type
+            classifier (90.95% val acc, trained on actual oily/dry/normal labels) on 3 of 5
+            test faces. A second, unvalidated skin-type answer is worse than none — dropped.
+            Consumers should read the `skin_type` field instead.
+        """
         x = _preprocess(img, self.sizes["oily_seg"]).to(self.device)
         mask = self.models["oily_seg"](x)[0].argmax(0).cpu().numpy()
-        total = mask.size
+        total = max(mask.size, 1)
         areas = {self.SEG_CLASSES[c]: round(float((mask == c).sum()) / total, 4) for c in range(3)}
-        oily = areas["t_zone"] + areas["general_oily"]
-        skin_type = (
-            "oily" if oily > 0.35 else "combination" if oily > 0.15 else "normal/dry"
-        )
+        face = areas["t_zone"] + areas["general_oily"]
         return {
-            "oily_percentage": round(oily * 100, 1),
+            # t_zone as a share of facial skin — invariant to how tightly the face was cropped
+            "t_zone_percent_of_face": round(areas["t_zone"] / face * 100, 1) if face > 1e-6 else 0.0,
+            "face_area_percent_of_crop": round(face * 100, 1),
             "class_areas": areas,
-            "skin_type_from_segmentation": skin_type,
+            "measures": "anatomical T-zone region (oil-prone by dermatological convention); "
+                        "NOT a measurement of oil, sebum or shine",
+            "for_skin_type_see": "skin_type",
         }
