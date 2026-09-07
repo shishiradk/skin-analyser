@@ -1,0 +1,165 @@
+"""
+Async scan jobs + per-subject history.
+
+WHY
+The v1 API is one blocking request: upload, wait 7-10s (or ~60s through a cold start), get JSON.
+Every documented commercial skin API instead splits this — Haut.AI's flow is
+`POST .../upload/` -> `POST .../compute/` (returns no body) -> poll `GET .../results/`, with a
+`subject` object that accumulates results over time. Polling is what makes a slow model tolerable
+on a phone, and the subject is what turns a one-shot demo into progress tracking.
+
+This module provides both, sized honestly for a free single-replica CPU Space:
+
+  JOBS      in-process dict. There is exactly one uvicorn worker, so a dict is sufficient and a
+            queue would be theatre. Jobs are capped and evicted oldest-first.
+  HISTORY   SQLite on the container filesystem.
+
+TWO THINGS THIS DELIBERATELY DOES NOT DO
+  1. It never stores the image. Only the derived scores are persisted. A face photo is biometric
+     data - under Illinois BIPA a "scan of face geometry" is covered regardless of whether you
+     identify anyone - so the cheapest correct answer is to not retain the pixels at all. History
+     works fine without them, and the consent story stays simple: analysed in memory, discarded.
+  2. It does not pretend to be durable. The free Space has an EPHEMERAL filesystem: it is wiped on
+     rebuild and on wake-from-sleep. `storage_is_ephemeral` is reported in the API so a client is
+     never misled into treating this as a real user database. Point DB_PATH at a mounted volume
+     (or swap in Postgres) and the same code becomes durable with no interface change.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+import time
+import uuid
+from typing import Any, Dict, List, Optional
+
+DB_PATH = os.environ.get("SCAN_DB_PATH", "/tmp/skin_analyser_scans.db")
+MAX_JOBS = 256                 # in-memory cap; oldest evicted first
+JOB_TTL_SECONDS = 60 * 30      # a finished job stays fetchable for 30 min
+
+_lock = threading.Lock()
+_jobs: Dict[str, Dict[str, Any]] = {}
+
+
+# --------------------------------------------------------------------------- jobs
+def create_job(subject_id: Optional[str] = None) -> str:
+    jid = uuid.uuid4().hex
+    with _lock:
+        _evict_locked()
+        _jobs[jid] = {
+            "scan_id": jid,
+            "subject_id": subject_id,
+            "status": "pending",
+            "created_at": time.time(),
+            "finished_at": None,
+            "result": None,
+            "error": None,
+        }
+    return jid
+
+
+def _evict_locked() -> None:
+    """Drop expired jobs, then the oldest if still over cap. Caller holds the lock."""
+    now = time.time()
+    for jid in [k for k, v in _jobs.items()
+                if v["finished_at"] and now - v["finished_at"] > JOB_TTL_SECONDS]:
+        _jobs.pop(jid, None)
+    while len(_jobs) >= MAX_JOBS:
+        oldest = min(_jobs, key=lambda k: _jobs[k]["created_at"])
+        _jobs.pop(oldest, None)
+
+
+def finish_job(jid: str, result: Dict[str, Any]) -> None:
+    with _lock:
+        j = _jobs.get(jid)
+        if not j:
+            return
+        j.update(status="ready", result=result, finished_at=time.time())
+    if j.get("subject_id"):
+        try:
+            _persist(j["subject_id"], jid, result)
+        except Exception as e:                      # history is best-effort, never fatal
+            with _lock:
+                j["history_error"] = f"{type(e).__name__}: {e}"
+
+
+def fail_job(jid: str, error: str) -> None:
+    with _lock:
+        j = _jobs.get(jid)
+        if j:
+            j.update(status="failed", error=error, finished_at=time.time())
+
+
+def get_job(jid: str) -> Optional[Dict[str, Any]]:
+    with _lock:
+        j = _jobs.get(jid)
+        return dict(j) if j else None
+
+
+# --------------------------------------------------------------------------- history
+def _conn() -> sqlite3.Connection:
+    c = sqlite3.connect(DB_PATH, timeout=5)
+    c.execute("""CREATE TABLE IF NOT EXISTS scans (
+                   scan_id    TEXT PRIMARY KEY,
+                   subject_id TEXT NOT NULL,
+                   created_at REAL NOT NULL,
+                   summary    TEXT NOT NULL)""")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_subject ON scans(subject_id, created_at DESC)")
+    return c
+
+
+def _summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Persist only what a trend line needs. No image, no probability vectors, no masks."""
+    out: Dict[str, Any] = {
+        "face_detected": result.get("face_detected"),
+        "quality_score": (result.get("image_quality") or {}).get("score"),
+        "quality_usable": (result.get("image_quality") or {}).get("usable"),
+        "metrics": {},
+    }
+    for m in result.get("metrics") or []:
+        mid = m.get("id")
+        if m.get("type") == "severity":
+            out["metrics"][mid] = {"score": m.get("score"), "grade": m.get("grade")}
+        elif m.get("type") == "classification":
+            out["metrics"][mid] = {"label": m.get("label"), "confidence": m.get("confidence")}
+        elif m.get("type") == "scalar":
+            out["metrics"][mid] = {"value": m.get("value"), "unit": m.get("unit")}
+        elif m.get("type") == "region":
+            out["metrics"][mid] = {"t_zone_percent_of_face": m.get("t_zone_percent_of_face")}
+    return out
+
+
+def _persist(subject_id: str, scan_id: str, result: Dict[str, Any]) -> None:
+    with _conn() as c:
+        c.execute("INSERT OR REPLACE INTO scans VALUES (?,?,?,?)",
+                  (scan_id, subject_id, time.time(), json.dumps(_summary(result))))
+
+
+def subject_history(subject_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+    try:
+        with _conn() as c:
+            rows = c.execute(
+                "SELECT scan_id, created_at, summary FROM scans "
+                "WHERE subject_id=? ORDER BY created_at DESC LIMIT ?",
+                (subject_id, max(1, min(limit, 200)))).fetchall()
+    except Exception:
+        return []
+    out = []
+    for scan_id, created_at, summary in rows:
+        try:
+            s = json.loads(summary)
+        except Exception:
+            s = {}
+        out.append({"scan_id": scan_id, "created_at": created_at, **s})
+    return out
+
+
+def storage_info() -> Dict[str, Any]:
+    return {
+        "backend": "sqlite",
+        "path": DB_PATH,
+        "storage_is_ephemeral": True,
+        "note": "Free Hugging Face Spaces have an ephemeral filesystem: this history is wiped on "
+                "rebuild and on wake-from-sleep. Images are NEVER stored - only derived scores.",
+    }

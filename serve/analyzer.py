@@ -396,6 +396,9 @@ class SkinAnalyzer:
             "confidence": conf,
             "confidence_basis": basis,
             "low_confidence": conf < 0.5,
+            # the GT coverage quartiles this severity was bucketed against; schema.py turns a
+            # raw coverage into a percentile of the training distribution using them
+            "_thresholds": [float(t) for t in thr],
             "method": "segmentation (Dice 0.63 @1024px, FFHQ-Wrinkle manual masks)",
         }
 
