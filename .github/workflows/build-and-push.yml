@@ -37,7 +37,7 @@ jobs:
 
       - name: Fetch trained weights from the public HF Space
         run: |
-          pip install --quiet huggingface_hub
+          pip install --quiet huggingface_hub numpy
           python serve/fetch_checkpoints_hf.py
 
       - name: Compute lowercase image name
