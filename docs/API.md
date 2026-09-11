@@ -184,18 +184,28 @@ an app update.
 
 ```json
 { "id": "acne", "name": "Breakouts", "type": "severity",
-  "score": 38.0,               // 0–100, for a bar
-  "grade": 0, "grade_max": 3,  // ordinal grade, 0 = lowest
-  "grade_label": "mild",       // the word to display
-  "confidence": 0.50, "low_confidence": true,
-  "probabilities": { "mild": 0.50, "moderate": 0.11, "severe": 0.15, "very_severe": 0.24 },
+  "score": 12.0,               // 0–100, for a bar
+  "category": "clear",         // ← THE WORD TO DISPLAY  (clear / mild / moderate / marked)
+  "display": "clear",          //   same value, explicit alias
+  "grade": 0, "grade_max": 3,  // raw ordinal grade on the training scale, 0 = lowest
+  "grade_label": "mild",       // the training-scale word - do NOT show this one to users
+  "scale_note": "…",           // why: see below
+  "confidence": 0.85, "low_confidence": false,
+  "probabilities": { "mild": 0.85, "moderate": 0.01, "severe": 0.07, "very_severe": 0.07 },
   "label_provenance": "REAL human labels (ACNE04, 1,457 images)",
   "basis": "…" }
 ```
 
-`wrinkle` additionally carries `coverage_percent`. Grade labels: acne `mild / moderate /
-severe / very_severe`; wrinkle `none / mild / moderate / severe`. When `low_confidence` is
-true, soften the display (e.g. "possibly mild").
+**Display `category`, never `grade_label`.** The acne training scale has **no "clear" grade**
+— every training face had some acne — so a person with perfectly clear skin gets
+`grade_label: "mild"` (it is the lowest word the model has). `category` is computed from the
+whole probability distribution and *does* have a `clear` band: the example above is a clear
+face, and `category` says so while `grade_label` says "mild". Showing "mild acne" to a clear-
+skinned user is the single most likely complaint you will get; this is how you avoid it.
+
+`wrinkle` additionally carries `coverage_percent`; its `category` and `grade_label` agree
+because that scale does start at `none`. When `low_confidence` is true, soften the display
+(e.g. "possibly mild").
 
 **`type: "classification"`** — `skin_type`
 

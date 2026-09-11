@@ -41,7 +41,10 @@ MODEL_CARD: Dict[str, Dict[str, str]] = {
         "architecture": "DINOv2 ViT-B/14 + MLP head, 4 ordinal grades",
         "validation": "83.45% exact, 100% within-1 grade, grade-MAE 0.166",
         "label_provenance": "REAL human labels (ACNE04, 1,457 images)",
-        "limits": "Small dataset, at its ceiling; 'severe' recall is the weak class (0.65).",
+        "limits": "Small dataset, at its ceiling; 'severe' recall is the weak class (0.65). The "
+                  "training scale has NO 'clear' grade - every ACNE04 face has some acne - so "
+                  "grade 0 'mild' is the floor and is what clear skin receives. Display "
+                  "`category` (which includes 'clear'), not `grade_label`.",
     },
     "skin_type": {
         "name": "Skin type",
@@ -196,6 +199,14 @@ def normalise(raw: Dict[str, Any]) -> Dict[str, Any]:
             low_confidence=a.get("low_confidence", False),
             probabilities=probs,
             basis="expected ordinal grade over the 4-grade Hayashi-style scale, rescaled to 0-100",
+            # The raw scale starts at "mild": ACNE04 contains only faces WITH acne, so the model
+            # cannot say "clear" - a clear face gets grade 0 with a strong probability on "mild".
+            # `category` is derived from the expected-grade score and DOES have a "clear" band;
+            # it is the field to show a person. `grade_label` is the training-scale word.
+            display=_band(score, ["clear", "mild", "moderate", "marked"]),
+            scale_note="grade_label comes from a 4-grade scale whose lowest grade is 'mild' (the "
+                       "training set has no acne-free faces). Show `category`/`display`, which "
+                       "maps low expected grades to 'clear'; treat grade 0 as clear-to-mild.",
         ))
 
     # -- skin type: classification ------------------------------------------

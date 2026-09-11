@@ -830,9 +830,17 @@ footer b{color:var(--text-2)}
 
   function cardAcne(m) {
     var g = (m.grade === 0 || m.grade) ? m.grade : null;
+    /* The training scale (ACNE04 / Hayashi) has NO "clear" grade - every training face had
+       acne. So grade 0 "mild" is the floor, and it is what clear skin receives. Showing a
+       clear-skinned person the word "mild" without saying that is misleading. */
+    var floor = (g === 0);
     return '<div class="mcard">' + head("Acne severity", m.low_confidence) +
       '<div class="headline"><span class="big">' + esc(m.label || "—") + '</span>' +
-      (g !== null ? '<span class="unit mono">grade ' + esc(g) + ' of 3</span>' : '') + '</div>' +
+      (g !== null ? '<span class="unit mono">grade ' + esc(g) + ' of 3' + (floor ? ' &mdash; lowest' : '') + '</span>' : '') + '</div>' +
+      (floor ? '<p class="tiny" style="margin:4px 0 6px;padding:6px 8px;border-left:3px solid var(--accent);background:var(--panel-2,rgba(0,0,0,.04))">' +
+        '<b>&ldquo;Mild&rdquo; is the lowest grade this scale has.</b> Every face it was trained on had ' +
+        'some acne, so there is no &ldquo;clear&rdquo; grade &mdash; skin with no acne lands here. ' +
+        'Read grade&nbsp;0 as <b>clear to mild</b>.</p>' : '') +
       confBar(m.confidence) +
       probs(m.probabilities, ["mild", "moderate", "severe", "very_severe"]) +
       '<p class="note">DINOv2 ViT-B/14, 4 ordinal grades on real clinician-style labels. ' +
@@ -862,20 +870,39 @@ footer b{color:var(--text-2)}
   function cardWrinkle(m) {
     var cov = Number(m.coverage_percent);
     var sc = (m.severity_class === 0 || m.severity_class) ? m.severity_class : null;
-    var basis = (typeof m.confidence_basis === "string" && m.confidence_basis)
-      ? m.confidence_basis + " — a mask statistic, not a calibrated confidence in the severity bucket"
-      : "Mean sigmoid probability over the pixels this segmenter marked as wrinkle (or, on an empty " +
-        "mask, its confidence that there is nothing to mark). It is a mask statistic, not a " +
-        "calibrated confidence that the severity bucket is right — this model has no classes.";
+    /* The verdict is coverage sorted into the checkpoint's own cutoffs. Show the cutoffs, so
+       "none" reads as "0.10% of the face, below the 0.32% line" - self-explanatory. */
+    var thr = Array.isArray(m._thresholds) && m._thresholds.length === 3
+      ? m._thresholds.map(function (t) { return Number(t) * 100; }) : null;
+    var scale = thr ? '<div class="kv" style="margin-top:4px"><span class="k">Cutoffs (% of face)</span>' +
+      '<span class="v mono" style="font-size:.85em">none &lt; ' + num(thr[0], 2) + ' &le; mild &lt; ' +
+      num(thr[1], 2) + ' &le; moderate &lt; ' + num(thr[2], 2) + ' &le; severe</span></div>' : '';
+    var verdict = '';
+    if (isFinite(cov) && thr && cov < thr[0]) {
+      verdict = '<p class="tiny" style="margin:4px 0 6px;padding:6px 8px;border-left:3px solid var(--accent);background:var(--panel-2,rgba(0,0,0,.04))">' +
+        '<b>No wrinkle structure found.</b> ' + num(cov, 2) + '% of the face was flagged, below the ' +
+        num(thr[0], 2) + '% line for &ldquo;none&rdquo;.</p>';
+    }
+    /* The mask-probability number confused people when shown as a bar next to "none": with
+       0.1% of pixels flagged it says nothing about the verdict. Footnote, not headline. */
+    var conf = Number(m.confidence);
+    var basis = (typeof m.confidence_basis === "string" && m.confidence_basis) ? m.confidence_basis : "mask statistic";
+    var technical = isFinite(conf)
+      ? '<p class="tiny muted" style="margin-top:6px">Technical: ' + pct(conf, 0) + ' = ' + esc(basis) +
+        '. A mask statistic, <b>not</b> a confidence in the verdict above' +
+        ((isFinite(cov) && cov < 0.5) ? ' &mdash; and with this little flagged, not informative' : '') + '.</p>'
+      : '';
     return '<div class="mcard">' + head("Wrinkles", m.low_confidence) +
       '<div class="headline"><span class="big">' + esc(m.label || "—") + '</span>' +
       (sc !== null ? '<span class="unit mono">severity ' + esc(sc) + ' of 3</span>' : '') + '</div>' +
+      verdict +
+      (isFinite(cov) ? '<div class="kv" style="margin-top:6px"><span class="k">Mask coverage of face area</span>' +
+        '<span class="v">' + num(cov, 2) + '%</span></div>' : '') +
+      scale +
       '<p class="tiny muted" style="margin-top:3px">Severity is this mask&rsquo;s coverage sorted into ' +
       '<b>quartiles of the FFHQ-Wrinkle training distribution</b> — &ldquo;severe&rdquo; means ' +
       '&ldquo;top quartile of that dataset&rdquo;, not a clinical grade.</p>' +
-      (isFinite(cov) ? '<div class="kv" style="margin-top:6px"><span class="k">Mask coverage of face area</span>' +
-        '<span class="v">' + num(cov, 2) + '%</span></div>' : '') +
-      confBar(m.confidence, basis) +
+      technical +
       (m.method ? '<div class="kv" style="margin-top:8px"><span class="k">Method</span>' +
         '<span class="v" style="max-width:60%">' + esc(m.method) + '</span></div>' : '') +
       '<p class="note">U-Net++ segmentation, trained on <b>1000 real human-annotated masks</b> ' +
