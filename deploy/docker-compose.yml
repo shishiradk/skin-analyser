@@ -1,0 +1,65 @@
+# Skin Analyser API on a VPS: the API behind Caddy, which terminates HTTPS automatically.
+#
+#   cp deploy/.env.example deploy/.env      # then edit: DOMAIN, API_KEYS
+#   docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d
+#
+# Caddy obtains and renews a Let's Encrypt certificate for DOMAIN on its own. Both app stores
+# require HTTPS (Apple ATS and Android's cleartext policy block plain http://), so this is
+# not optional for a store build - and it is free.
+#
+# The API is NOT published on a host port: only Caddy is reachable from outside.
+
+services:
+  api:
+    # Either build locally (needs checkpoints/ populated first) ...
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.vps
+    # ... or pull the image GitHub Actions built:
+    # image: ghcr.io/${GHCR_OWNER}/skin-analyser:cpu
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      SCAN_DB_PATH: /data/scans.db
+      DOCS_ENABLED: "0"
+      UI_ENABLED: "0"
+    volumes:
+      - skin-data:/data
+    expose:
+      - "8000"
+    # One inference at a time on ~5 GB of resident weights; leave headroom for decode.
+    deploy:
+      resources:
+        limits:
+          memory: 6g
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 90s
+      retries: 3
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"        # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  skin-data:
+  caddy-data:
+  caddy-config:

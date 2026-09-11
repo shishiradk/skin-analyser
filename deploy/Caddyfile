@@ -1,0 +1,37 @@
+# Reverse proxy with automatic HTTPS. DOMAIN comes from deploy/.env.
+# Caddy fetches and renews the Let's Encrypt certificate itself; port 80 must be reachable
+# for the ACME challenge, and DOMAIN must already point at this server's IP.
+
+{$DOMAIN} {
+    encode gzip
+
+    # A 12 MB upload cap lives in the API too; this one stops the bytes at the edge.
+    request_body {
+        max_size 13MB
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options    "nosniff"
+        X-Frame-Options           "DENY"
+        Referrer-Policy           "no-referrer"
+        -Server
+    }
+
+    reverse_proxy api:8000 {
+        # a v1 call can legitimately hold the socket for up to SYNC_WAIT_SECONDS
+        transport http {
+            read_timeout  120s
+            write_timeout 120s
+        }
+        health_uri      /health
+        health_interval 30s
+    }
+
+    log {
+        output file /data/access.log {
+            roll_size 20MiB
+            roll_keep 5
+        }
+    }
+}

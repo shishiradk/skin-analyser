@@ -1,0 +1,59 @@
+# Skin Analyser API - production CPU image for a VPS (or any Docker host).
+#
+# Differences from ./Dockerfile (the Hugging Face Space image):
+#   * runs as a non-root user            (a compromised process cannot touch the host)
+#   * HEALTHCHECK on /health             (compose / the proxy know when it is really up)
+#   * port 8000, production env defaults (docs off, UI off - the app has docs/API.md)
+#   * /data volume for the SQLite history (survives restarts and image upgrades)
+#
+# Build (weights must already be in checkpoints/ - run serve/fetch_checkpoints_hf.py first):
+#   docker build -f deploy/Dockerfile.vps -t skin-analyser:cpu .
+# Or let GitHub Actions build it and pull ghcr.io/<owner>/skin-analyser:cpu on the VPS.
+
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    TORCH_HOME=/app/.cache/torch \
+    HF_HOME=/app/.cache/hf \
+    # production defaults; override in docker-compose / .env
+    DOCS_ENABLED=0 \
+    UI_ENABLED=0 \
+    SCAN_DB_PATH=/data/scans.db \
+    HISTORY_RETENTION_DAYS=365
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libgl1 libglib2.0-0 git curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# CPU-only torch (far smaller than the CUDA build)
+RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
+# Single clean opencv-python-headless. Do NOT add mediapipe: on this image it drags in
+# opencv-contrib and corrupts cv2 (CascadeClassifier disappears).
+RUN pip install --no-cache-dir \
+        timm segmentation-models-pytorch "opencv-python-headless>=4.9,<4.12" pillow numpy \
+        fastapi "uvicorn[standard]" python-multipart
+RUN python -c "import cv2, os; assert hasattr(cv2, 'CascadeClassifier'); assert os.path.exists(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml'); print('cv2 OK', cv2.__version__)"
+
+WORKDIR /app
+COPY serve/ ./serve/
+COPY models/yunet.onnx ./models/yunet.onnx
+# DINOv2 hub code cached at build so the container needs no internet at runtime
+RUN python -c "import torch; torch.hub.load('facebookresearch/dinov2','dinov2_vitb14',pretrained=False,verbose=False)" || true
+COPY checkpoints/ ./checkpoints/
+
+# Non-root. /data is where the history DB lives; the volume is mounted over it.
+RUN useradd --create-home --uid 10001 app \
+    && mkdir -p /data /app/.cache \
+    && chown -R app:app /app /data
+USER app
+VOLUME ["/data"]
+
+EXPOSE 8000
+# start-period covers model loading (~15-60 s depending on CPU)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8000/health > /dev/null || exit 1
+
+# One worker: it owns the models and the FIFO queue. Scale by machine, not by worker.
+CMD ["uvicorn", "serve.api:app", "--host", "0.0.0.0", "--port", "8000", \
+     "--workers", "1", "--proxy-headers", "--forwarded-allow-ips", "*", \
+     "--timeout-keep-alive", "15"]
