@@ -11,7 +11,33 @@ wins and this document has a bug — tell the backend owner.
 | Laptop on the room's hotspot | `http://192.168.43.1:8000` | **Use this for the demo.** No internet, no cold start |
 | Public Space | `https://shishir11-skin-analyser-api.hf.space` | Sleeps when idle → first request takes ~30–60 s |
 
-Make the base URL a setting in the app. Do not hard-code it.
+Make the base URL a setting in the app. Do not hard-code it. **HTTPS only** — both stores
+block plain `http://`.
+
+---
+
+## Authentication
+
+Every request except `GET /health` carries the header:
+
+```
+X-API-Key: <the key the backend owner gives you>
+```
+
+Missing or wrong → `401`. The key is a setting in the app, next to the base URL — it may be
+rotated. (On a server where no keys are configured, such as a local demo, the header is
+ignored and everything is open.)
+
+Every response carries `X-Request-ID`. If something goes wrong, show it on the error screen
+or log it — it is how a report gets matched to a server log line.
+
+## Limits you will hit if you loop
+
+| Status | Meaning | What to do |
+|---|---|---|
+| `429` with `Retry-After: N` | This client submitted too fast (20/min) **or** the server's queue is full | Wait `N` seconds, then retry once. Do not hammer. |
+| `401` | Bad/missing API key | Fix the key setting; do not retry |
+| `503` | Server has no models loaded (misconfigured) | Show "service unavailable"; retry later |
 
 ---
 
@@ -85,6 +111,22 @@ Optional: call it before the user taps, and show "server is busy, ~20 s wait" up
 
 Newest first. Scores only. `storage.storage_is_ephemeral: true` on the free Space means
 history vanishes on restart — if history is a feature, keep a copy on the phone.
+
+### `DELETE /v2/subjects/{subject_id}`
+
+Erases everything stored for that subject — every row, plus any scan still in the queue.
+Immediate and irreversible. Wire this to a **"Delete my data"** button (the stores require
+one if you keep history), then forget the `subject_id` on the device.
+
+```json
+{ "subject_id": "…", "deleted": 7, "status": "erased" }
+```
+
+### `GET /v2/subjects/{subject_id}/export`
+
+The complete record for a subject, oldest first, with `count` and `retention_days`. There are
+no images and no other tables, so this is the whole answer to "what do you have on me". Use
+it for a "Download my data" action if you want one.
 
 ### `GET /v2/metrics`
 
@@ -220,6 +262,13 @@ The quality checks fail for predictable reasons. Prevent them before upload:
 | One scan, free Space | ~6–8 s, plus 30–60 s if it was asleep |
 | N phones at once | first gets ~5 s, each next one +5 s — **show `queue.ahead`** |
 | Result lifetime | 30 minutes, then `404` |
+
+## Stability promise
+
+`POST /v2/scans`, `GET /v2/scans/{id}` and the `result` envelope (`schema_version: "2.0"`)
+will not change shape. Fields may be added; none will be removed or renamed. New metric
+types may appear - **switch on `type`, not on `id`**, and ignore types you do not know.
+Breaking changes will go to `/v3/` with `schema_version: "3.0"`; v2 keeps serving.
 
 ## Things the API will never do
 
