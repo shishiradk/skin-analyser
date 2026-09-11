@@ -556,14 +556,47 @@ footer b{color:var(--text-2)}
     t0 = performance.now();
     $("elapsed").textContent = "0.0 s elapsed";
     clearInterval(timer);
+    /* Once the server has told us our queue position, that message owns the progress box;
+       the cold-start guess below only applies while we have heard nothing at all. */
+    var queueKnown = false;
     timer = setInterval(function () {
       var ms = performance.now() - t0;
       $("elapsed").textContent = (ms / 1000).toFixed(1) + " s elapsed";
-      if (ms > COLD_AFTER_MS) {
+      if (ms > COLD_AFTER_MS && !queueKnown) {
         $("prog-title").textContent = "Cold start — the Space was asleep, still working…";
-        $("prog-sub").textContent = "First request after idle can take about a minute. Warm requests take 7–10 s.";
+        $("prog-sub").textContent = "First request after idle can take about a minute. Warm requests take 5–10 s.";
       }
     }, 100);
+
+    /* The v2 flow: submit, then poll. The server does ONE scan at a time (see serve/queue.py),
+       so when several people tap at once each of them is told exactly where they stand. This
+       is the loop the app should copy. */
+    function showQueue(q) {
+      if (!q) return;
+      queueKnown = true;
+      if (q.ahead > 0) {
+        $("prog-title").textContent = "In the queue — " + q.ahead + " ahead of you";
+        $("prog-sub").textContent = "About " + Math.round(q.eta_seconds) + " s. The server runs one scan at a time; " +
+          "please don't resubmit — that only moves you to the back.";
+      } else {
+        $("prog-title").textContent = "Running the models…";
+        $("prog-sub").textContent = "Your scan is being analysed now (~" + Math.round(q.eta_seconds || 5) + " s).";
+      }
+    }
+    function jsonOf(res) {
+      return res.text().then(function (txt) {
+        var data = null;
+        try { data = JSON.parse(txt); } catch (e) {}
+        return { ok: res.ok, status: res.status, data: data, txt: txt };
+      });
+    }
+    function httpFail(r, what) {
+      var detail = r.data && r.data.detail;
+      if (detail && typeof detail !== "string") { try { detail = JSON.stringify(detail); } catch (e) { detail = null; } }
+      fail(what + " " + r.status,
+        detail || (r.txt ? r.txt.slice(0, 240) : "The API rejected the request without a detail message."));
+    }
+    function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
     var fd = new FormData();
     fd.append("file", state.file, state.file.name || "image.jpg");
@@ -575,27 +608,33 @@ footer b{color:var(--text-2)}
 
     var opts = { method: "POST", body: fd };
     if (ctl) opts.signal = ctl.signal;
+    var getOpts = ctl ? { signal: ctl.signal } : {};
 
-    fetch("/analyze", opts).then(function (res) {
-      return res.text().then(function (txt) {
-        var data = null;
-        try { data = JSON.parse(txt); } catch (e) {}
-        return { ok: res.ok, status: res.status, data: data, txt: txt };
-      });
-    }).then(function (r) {
-      if (myGen !== gen) return;                /* superseded or reset — say nothing */
-      var ms = performance.now() - t0;
-      if (!r.ok) {
-        var detail = r.data && r.data.detail;
-        if (detail && typeof detail !== "string") { try { detail = JSON.stringify(detail); } catch (e) { detail = null; } }
-        fail("Server returned " + r.status,
-          detail || (r.txt ? r.txt.slice(0, 240) : "The API rejected the request without a detail message."));
-        return;
+    fetch("/v2/scans", opts).then(jsonOf).then(function (r) {
+      if (myGen !== gen) return null;           /* superseded or reset — say nothing */
+      if (!r.ok) { httpFail(r, "Server returned"); return null; }
+      if (!r.data || !r.data.scan_id) { fail("Unreadable response", "The server replied with something that is not JSON."); return null; }
+      showQueue(r.data.queue);
+      var id = r.data.scan_id;
+      function poll() {
+        if (myGen !== gen || killed) return null;
+        return fetch("/v2/scans/" + encodeURIComponent(id) + "?format=raw", getOpts).then(jsonOf).then(function (p) {
+          if (myGen !== gen || killed) return null;
+          if (!p.ok) { httpFail(p, "Polling failed:"); return null; }
+          if (!p.data) { fail("Unreadable response", "The poll reply is not JSON."); return null; }
+          if (p.data.status === "ready") return p.data.result;
+          if (p.data.status === "failed") { fail("Analysis failed", p.data.error || "The server could not analyse this image."); return null; }
+          showQueue(p.data.queue);
+          return sleep(1000).then(poll);
+        });
       }
-      if (!r.data) { fail("Unreadable response", "The server replied with something that is not JSON."); return; }
+      return poll();
+    }).then(function (data) {
+      if (myGen !== gen || !data) return;
+      var ms = performance.now() - t0;
       /* render() gets its own guard: a display bug must never be reported as an outage */
       try {
-        render(r.data, ms);
+        render(data, ms);
       } catch (e) {
         show($("results"), false);
         fail("Could not display the result",

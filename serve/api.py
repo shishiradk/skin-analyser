@@ -193,13 +193,16 @@ async def create_scan(request: Request,
 
 
 @app.get("/v2/scans/{scan_id}")
-def get_scan(request: Request, scan_id: str):
+def get_scan(request: Request, scan_id: str, format: str = "v2"):
+    """Poll a scan. `format=raw` returns the analyzer's v1-shaped output instead of the v2
+    envelope - it exists for the bundled test page, whose renderer predates v2. Apps should
+    leave it at the default."""
     job = store.get_job(scan_id)
     if not job:
         raise HTTPException(status_code=404, detail="Unknown or expired scan_id.")
     out = {k: job[k] for k in ("scan_id", "subject_id", "status", "created_at", "finished_at")}
     if job["status"] == "ready":
-        out["result"] = job["result"]
+        out["result"] = job["raw"] if format == "raw" and job.get("raw") else job["result"]
     elif job["status"] == "failed":
         out["error"] = job["error"]
     else:
