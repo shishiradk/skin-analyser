@@ -66,9 +66,18 @@ class InferenceQueue:
             t.start()
 
     # ------------------------------------------------------------------ public
-    def submit(self, scan_id: str, image: np.ndarray) -> int:
-        """Enqueue. Returns the number of jobs that will run before this one."""
+    class Full(Exception):
+        """Raised by submit() when the backlog is at max_pending."""
+
+    def submit(self, scan_id: str, image: np.ndarray, max_pending: Optional[int] = None) -> int:
+        """Enqueue. Returns the number of jobs that will run before this one.
+
+        Raises Full if `max_pending` jobs are already waiting: past a certain backlog an
+        honest 429 with Retry-After is kinder than a five-minute ETA, and it stops one client
+        from turning the server into a queue for everyone else."""
         with self._cv:
+            if max_pending is not None and len(self._pending) >= max_pending:
+                raise InferenceQueue.Full(len(self._pending))
             self._images[scan_id] = image
             self._done[scan_id] = threading.Event()
             self._pending.append(scan_id)

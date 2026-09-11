@@ -17,6 +17,12 @@ Endpoints:
     GET  /v2/subjects/{id}/scans -> score history for one subject (never images)
     GET  /v2/metrics             -> what is measured, label provenance, what is NOT measured
     GET  /v2/queue               -> pending count + rolling average latency
+    GET  /v2/subjects/{id}/export -> complete record for a subject (data-access request)
+    DELETE /v2/subjects/{id}     -> erase a subject (app-store "delete my data" requirement)
+
+Auth: X-API-Key on every endpoint except / and /health when API_KEYS is set (serve/config.py).
+Rate limit per client and a hard queue cap return 429 with Retry-After.
+Every response carries X-Request-ID and X-API-Version.
 
 Every inference, v1 or v2, runs through ONE FIFO queue (serve/queue.py): on a CPU host,
 parallel inference only makes everyone slower. The queue is what lets a phone show
@@ -25,74 +31,99 @@ parallel inference only makes everyone slower. The queue is what lets a phone sh
 from __future__ import annotations
 
 import io
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image
 
-from serve import schema, store
+from serve import config, schema, security, store
 from serve.analyzer import SkinAnalyzer
 from serve.queue import InferenceQueue
 
-# A face selfie is well under this. The cap exists so a huge upload can't exhaust RAM on the
-# free 2-vCPU / 16 GB Space before we ever get to decode it.
+log = logging.getLogger("skin.api")
+
+# A face selfie is well under this. The cap exists so a huge upload can't exhaust RAM before
+# we ever get to decode it.
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024          # 12 MB
 MAX_PIXELS = 50_000_000                       # decompression-bomb guard (~50 MP)
 UI_PATH = Path(__file__).resolve().parent / "ui.html"
-# v1 is synchronous: how long a caller may sit on the socket before we tell them to use v2.
-# 8 people ahead x ~5-8 s each is the worst case a demo crowd produces; beyond that the app
-# should be polling, not holding a connection open.
-SYNC_WAIT_SECONDS = 90.0
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Load all available checkpoints once at startup (slow: ~0.5 GB of weights).
+    security.configure_logging()
+    if not config.AUTH_REQUIRED:
+        log.warning("API_KEYS is not set - every endpoint is OPEN. Fine for local runs and the "
+                    "public research Space; set API_KEYS before exposing a VPS.")
+    pruned = store.prune_history()
+    if pruned:
+        log.info("pruned %d history rows older than %d days", pruned, config.HISTORY_RETENTION_DAYS)
+
+    # Load all available checkpoints once at startup (slow: ~0.5 GB of weights). Uvicorn does
+    # not accept connections until this returns, so a proxy health check cannot see a
+    # half-loaded server.
     analyzer = SkinAnalyzer(checkpoint_dir="checkpoints")
     app.state.analyzer = analyzer
+    log.info("models loaded=%s missing=%s face=%s device=%s",
+             analyzer.loaded, analyzer.missing, analyzer._face_backend, analyzer.device)
 
     # Every inference - v1 and v2 alike - goes through ONE FIFO queue. See serve/queue.py for
     # why parallel inference on a CPU host is strictly worse than serial.
     def _done(scan_id: str, raw: dict) -> None:
         store.finish_job(scan_id, schema.normalise(raw), raw=raw)
 
-    app.state.queue = InferenceQueue(analyzer.analyze, _done, store.fail_job)
+    app.state.queue = InferenceQueue(analyzer.analyze, _done, store.fail_job,
+                                     workers=config.INFERENCE_WORKERS)
     yield
 
 
-app = FastAPI(title="Skin Analyser API", version="2.0", lifespan=lifespan)
+app = FastAPI(
+    title="Skin Analyser API",
+    version=config.APP_VERSION,
+    lifespan=lifespan,
+    # The OpenAPI page is a map of the attack surface: off on a public VPS (DOCS_ENABLED=0).
+    docs_url="/docs" if config.DOCS_ENABLED else None,
+    redoc_url=None,
+    openapi_url="/openapi.json" if config.DOCS_ENABLED else None,
+)
 
-# The UI is served same-origin so it needs no CORS, but the Flutter app and any externally
-# hosted page do. Nothing here is authenticated or user-specific, so * is appropriate.
+app.add_middleware(security.RequestContextMiddleware)
+# A native app is not a browser and is unaffected by CORS; this is for the bundled page and
+# any web frontend. "*" for the research Space; list the real origins on a VPS.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=config.CORS_ORIGINS,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID", "X-API-Version"],
 )
+
+# Endpoints that cost CPU or touch user data carry both of these.
+protected = [Depends(security.require_api_key), Depends(security.rate_limit)]
+authed = [Depends(security.require_api_key)]
 
 
 @app.get("/", include_in_schema=False)
 def ui():
-    """The testing UI. Same origin as /analyze, so the page needs no CORS and no API host."""
-    if not UI_PATH.is_file():
-        return JSONResponse(
-            {"detail": "UI not bundled in this image. API endpoints: GET /health, POST /analyze"},
-            status_code=404,
-        )
+    """The testing UI. Same origin as the API, so the page needs no CORS and no API host."""
+    if not config.UI_ENABLED or not UI_PATH.is_file():
+        return JSONResponse({"detail": "See /health. API contract: docs/API.md"}, status_code=404)
     return FileResponse(UI_PATH, media_type="text/html")
 
 
 @app.get("/health")
 def health(request: Request):
+    """Liveness + readiness in one. 200 only when models are loaded; a proxy or uptime
+    monitor should treat anything else as down."""
     a: SkinAnalyzer = request.app.state.analyzer
-    return {
+    body = {
         "status": "ok" if a.loaded else "no_models",
         "device": str(a.device),
         "loaded": a.loaded,
@@ -104,7 +135,10 @@ def health(request: Request):
             "last_detect_status": a.last_face_status,
         },
         "queue": request.app.state.queue.stats(),
+        "storage": store.storage_info(),
+        "config": config.summary(),
     }
+    return JSONResponse(body, status_code=200 if a.loaded else 503)
 
 
 def _decode(raw: bytes) -> np.ndarray:
@@ -130,7 +164,26 @@ def _decode(raw: bytes) -> np.ndarray:
         raise HTTPException(status_code=400, detail="Could not read image.")
 
 
-@app.post("/analyze")
+def _submit(request: Request, arr: np.ndarray, subject_id: Optional[str]) -> tuple:
+    """Shared by v1 and v2: create the job and enqueue, or 429 when the backlog is full."""
+    q: InferenceQueue = request.app.state.queue
+    scan_id = store.create_job(subject_id)
+    try:
+        ahead = q.submit(scan_id, arr, max_pending=config.MAX_QUEUE)
+    except InferenceQueue.Full:
+        store.pop_job(scan_id)
+        stats = q.stats()
+        retry = int(stats["pending"] * stats["avg_seconds"] / 2) + 1
+        raise HTTPException(
+            status_code=429,
+            detail={"message": "Server is at capacity - try again shortly.",
+                    "pending": stats["pending"], "retry_after_seconds": retry},
+            headers={"Retry-After": str(retry)},
+        )
+    return scan_id, ahead
+
+
+@app.post("/analyze", dependencies=protected)
 async def analyze(request: Request, file: UploadFile = File(...)):
     """v1: synchronous. Upload, wait, get the analysis JSON.
 
@@ -144,12 +197,11 @@ async def analyze(request: Request, file: UploadFile = File(...)):
         raise HTTPException(status_code=503, detail="No models loaded (checkpoints/ empty).")
     arr = _decode(await file.read())
     q: InferenceQueue = request.app.state.queue
-    scan_id = store.create_job(None)
-    q.submit(scan_id, arr)
+    scan_id, _ = _submit(request, arr, None)
     # Wait in the threadpool, not on the event loop, or one slow request would stall every
     # other coroutine (health checks, polls) for the duration.
     from starlette.concurrency import run_in_threadpool
-    finished = await run_in_threadpool(q.wait, scan_id, SYNC_WAIT_SECONDS)
+    finished = await run_in_threadpool(q.wait, scan_id, config.SYNC_WAIT_SECONDS)
     if not finished:
         raise HTTPException(
             status_code=503,
@@ -170,7 +222,7 @@ async def analyze(request: Request, file: UploadFile = File(...)):
 # The shape documented commercial APIs use, and the right one for a phone app on a busy
 # server: submit -> poll (with queue position + ETA) -> optionally accumulate under a subject.
 # ---------------------------------------------------------------------------
-@app.post("/v2/scans", status_code=202)
+@app.post("/v2/scans", status_code=202, dependencies=protected)
 async def create_scan(request: Request,
                       file: UploadFile = File(...),
                       subject_id: Optional[str] = Form(None)):
@@ -183,16 +235,17 @@ async def create_scan(request: Request,
     a: SkinAnalyzer = request.app.state.analyzer
     if not a.loaded:
         raise HTTPException(status_code=503, detail="No models loaded (checkpoints/ empty).")
+    if subject_id is not None and not (1 <= len(subject_id) <= 128):
+        raise HTTPException(status_code=400, detail="subject_id must be 1-128 characters.")
     arr = _decode(await file.read())
     q: InferenceQueue = request.app.state.queue
-    scan_id = store.create_job(subject_id)
-    ahead = q.submit(scan_id, arr)
+    scan_id, ahead = _submit(request, arr, subject_id)
     return {"scan_id": scan_id, "status": "pending", "poll": f"/v2/scans/{scan_id}",
             "queue": {"ahead": ahead, "eta_seconds": round((ahead + 1) * q.stats()["avg_seconds"], 1)},
             "note": "Poll every 1-2 s. `queue.ahead` is how many scans run before yours."}
 
 
-@app.get("/v2/scans/{scan_id}")
+@app.get("/v2/scans/{scan_id}", dependencies=authed)
 def get_scan(request: Request, scan_id: str, format: str = "v2"):
     """Poll a scan. `format=raw` returns the analyzer's v1-shaped output instead of the v2
     envelope - it exists for the bundled test page, whose renderer predates v2. Apps should
@@ -218,11 +271,33 @@ def queue_stats(request: Request):
     return request.app.state.queue.stats()
 
 
-@app.get("/v2/subjects/{subject_id}/scans")
+@app.get("/v2/subjects/{subject_id}/scans", dependencies=authed)
 def subject_scans(subject_id: str, limit: int = 50):
     """Score history for one subject, newest first. Scores only - never images."""
     return {"subject_id": subject_id, "scans": store.subject_history(subject_id, limit),
             "storage": store.storage_info()}
+
+
+@app.get("/v2/subjects/{subject_id}/export", dependencies=authed)
+def subject_export(subject_id: str):
+    """Everything the server holds for this subject, complete. There are no images and no
+    other tables, so this response IS the full data-access answer."""
+    rows = store.export_subject(subject_id)
+    return {"subject_id": subject_id, "scans": rows, "count": len(rows),
+            "what_this_is": "Every record held for this subject. No images are ever stored.",
+            "retention_days": config.HISTORY_RETENTION_DAYS}
+
+
+@app.delete("/v2/subjects/{subject_id}", dependencies=authed)
+def subject_delete(subject_id: str):
+    """Erase all stored data for a subject. Immediate and irreversible.
+
+    Both app stores require that a user who can create data in the app can delete it from
+    the app. This is the server half: the app calls it from a 'Delete my data' button, then
+    forgets the subject_id. After this call the subject's history endpoint returns empty and
+    any in-flight scans for it are dropped."""
+    n = store.delete_subject(subject_id)
+    return {"subject_id": subject_id, "deleted": n, "status": "erased"}
 
 
 @app.get("/v2/metrics")

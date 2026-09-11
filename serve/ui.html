@@ -591,12 +591,26 @@ footer b{color:var(--text-2)}
       });
     }
     function httpFail(r, what) {
+      if (r.status === 401) {
+        /* The server has API_KEYS set. Ask once, remember it for this browser, retry. */
+        var k = window.prompt("This server requires an API key (X-API-Key). Paste it to continue:", "");
+        if (k && k.trim()) {
+          try { localStorage.setItem("skin_api_key", k.trim()); } catch (e) {}
+          fail("API key saved", "Press Analyse again - the key will be sent with every request from now on.");
+          return;
+        }
+      }
       var detail = r.data && r.data.detail;
       if (detail && typeof detail !== "string") { try { detail = JSON.stringify(detail); } catch (e) { detail = null; } }
       fail(what + " " + r.status,
         detail || (r.txt ? r.txt.slice(0, 240) : "The API rejected the request without a detail message."));
     }
     function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    function apiHeaders() {
+      var h = {};
+      try { var k = localStorage.getItem("skin_api_key"); if (k) h["X-API-Key"] = k; } catch (e) {}
+      return h;
+    }
 
     var fd = new FormData();
     fd.append("file", state.file, state.file.name || "image.jpg");
@@ -606,9 +620,10 @@ footer b{color:var(--text-2)}
     var killed = false;
     var killer = setTimeout(function () { killed = true; if (ctl) ctl.abort(); }, TIMEOUT_MS);
 
-    var opts = { method: "POST", body: fd };
+    var opts = { method: "POST", body: fd, headers: apiHeaders() };
     if (ctl) opts.signal = ctl.signal;
-    var getOpts = ctl ? { signal: ctl.signal } : {};
+    var getOpts = { headers: apiHeaders() };
+    if (ctl) getOpts.signal = ctl.signal;
 
     fetch("/v2/scans", opts).then(jsonOf).then(function (r) {
       if (myGen !== gen) return null;           /* superseded or reset — say nothing */

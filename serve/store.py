@@ -34,7 +34,9 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional
 
-DB_PATH = os.environ.get("SCAN_DB_PATH", "/tmp/skin_analyser_scans.db")
+from serve import config
+
+DB_PATH = config.DB_PATH
 MAX_JOBS = 256                 # in-memory cap; oldest evicted first
 JOB_TTL_SECONDS = 60 * 30      # a finished job stays fetchable for 30 min
 
@@ -164,11 +166,73 @@ def subject_history(subject_id: str, limit: int = 50) -> List[Dict[str, Any]]:
     return out
 
 
+def export_subject(subject_id: str) -> List[Dict[str, Any]]:
+    """Everything held for one subject, no limit. This IS the complete record - there are no
+    images, no raw probabilities, nothing else anywhere. Serves data-access requests."""
+    try:
+        with _conn() as c:
+            rows = c.execute("SELECT scan_id, created_at, summary FROM scans "
+                             "WHERE subject_id=? ORDER BY created_at ASC", (subject_id,)).fetchall()
+    except Exception:
+        return []
+    out = []
+    for scan_id, created_at, summary in rows:
+        try:
+            s = json.loads(summary)
+        except Exception:
+            s = {}
+        out.append({"scan_id": scan_id, "created_at": created_at, **s})
+    return out
+
+
+def delete_subject(subject_id: str) -> int:
+    """Erase every stored row for a subject. Returns rows deleted. Both app stores require an
+    in-app way to delete user data; this is the server half of it. Also evicts any of the
+    subject's jobs still sitting in memory so a poll after deletion cannot resurrect a score."""
+    n = 0
+    try:
+        with _conn() as c:
+            n = c.execute("DELETE FROM scans WHERE subject_id=?", (subject_id,)).rowcount
+    except Exception:
+        pass
+    with _lock:
+        for jid in [k for k, v in _jobs.items() if v.get("subject_id") == subject_id]:
+            _jobs.pop(jid, None)
+    return int(n or 0)
+
+
+def prune_history(retention_days: int = config.HISTORY_RETENTION_DAYS) -> int:
+    """Delete rows older than the retention period. Returns rows deleted. 0 days = keep all."""
+    if retention_days <= 0:
+        return 0
+    cutoff = time.time() - retention_days * 86400
+    try:
+        with _conn() as c:
+            return int(c.execute("DELETE FROM scans WHERE created_at < ?", (cutoff,)).rowcount or 0)
+    except Exception:
+        return 0
+
+
+def _is_ephemeral_path(path: str) -> bool:
+    p = path.replace("\\", "/").lower()
+    return p.startswith("/tmp/") or "/temp/" in p or p == ":memory:"
+
+
 def storage_info() -> Dict[str, Any]:
+    ephemeral = _is_ephemeral_path(DB_PATH)
+    try:
+        with _conn() as c:
+            rows = int(c.execute("SELECT COUNT(*) FROM scans").fetchone()[0])
+    except Exception:
+        rows = -1
     return {
         "backend": "sqlite",
         "path": DB_PATH,
-        "storage_is_ephemeral": True,
-        "note": "Free Hugging Face Spaces have an ephemeral filesystem: this history is wiped on "
-                "rebuild and on wake-from-sleep. Images are NEVER stored - only derived scores.",
+        "rows": rows,
+        "storage_is_ephemeral": ephemeral,
+        "retention_days": config.HISTORY_RETENTION_DAYS,
+        "note": ("History lives under a temp directory and is wiped on restart. Point "
+                 "SCAN_DB_PATH at a mounted volume for a durable store." if ephemeral else
+                 f"Durable. Scores older than {config.HISTORY_RETENTION_DAYS} days are pruned."
+                 ) + " Images are NEVER stored - only derived scores.",
     }
