@@ -47,3 +47,6 @@ eval/images_*/
 
 # ---- deploy secrets ----
 deploy/.env
+
+# ---- editor atomic-write leftovers ----
+*.tmp.*
