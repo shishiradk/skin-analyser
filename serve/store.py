@@ -70,12 +70,14 @@ def _evict_locked() -> None:
         _jobs.pop(oldest, None)
 
 
-def finish_job(jid: str, result: Dict[str, Any]) -> None:
+def finish_job(jid: str, result: Dict[str, Any], raw: Optional[Dict[str, Any]] = None) -> None:
+    """`result` is the v2 normalised envelope (what history persists); `raw` is the analyzer's
+    own output, kept so the v1 endpoint can return it unchanged from the same queue."""
     with _lock:
         j = _jobs.get(jid)
         if not j:
             return
-        j.update(status="ready", result=result, finished_at=time.time())
+        j.update(status="ready", result=result, raw=raw, finished_at=time.time())
     if j.get("subject_id"):
         try:
             _persist(j["subject_id"], jid, result)
@@ -95,6 +97,13 @@ def get_job(jid: str) -> Optional[Dict[str, Any]]:
     with _lock:
         j = _jobs.get(jid)
         return dict(j) if j else None
+
+
+def pop_job(jid: str) -> Optional[Dict[str, Any]]:
+    """Remove and return. The v1 synchronous path uses this: once the response is sent there
+    is nothing to poll, so keeping the job would only crowd out v2 jobs under MAX_JOBS."""
+    with _lock:
+        return _jobs.pop(jid, None)
 
 
 # --------------------------------------------------------------------------- history

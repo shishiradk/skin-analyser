@@ -9,9 +9,18 @@ Run locally:
     uvicorn serve.api:app --host 0.0.0.0 --port 8000
 
 Endpoints:
-    GET  /          -> the self-contained testing UI (camera + upload)
-    GET  /health    -> which models loaded, device, face-detector backend
-    POST /analyze   -> multipart 'file' = face image; returns the analysis JSON
+    GET  /                       -> the self-contained testing UI (camera + upload)
+    GET  /health                 -> models loaded, device, face-detector backend, queue stats
+    POST /analyze                -> v1, synchronous: multipart 'file'; waits, returns raw JSON
+    POST /v2/scans               -> submit; 202 with scan_id + queue position + ETA
+    GET  /v2/scans/{id}          -> poll; queue position while pending, result when ready
+    GET  /v2/subjects/{id}/scans -> score history for one subject (never images)
+    GET  /v2/metrics             -> what is measured, label provenance, what is NOT measured
+    GET  /v2/queue               -> pending count + rolling average latency
+
+Every inference, v1 or v2, runs through ONE FIFO queue (serve/queue.py): on a CPU host,
+parallel inference only makes everyone slower. The queue is what lets a phone show
+"3 ahead of you, ~15 s" instead of a spinner.
 """
 from __future__ import annotations
 
@@ -21,25 +30,38 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
-from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image
 
 from serve import schema, store
 from serve.analyzer import SkinAnalyzer
+from serve.queue import InferenceQueue
 
 # A face selfie is well under this. The cap exists so a huge upload can't exhaust RAM on the
 # free 2-vCPU / 16 GB Space before we ever get to decode it.
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024          # 12 MB
 MAX_PIXELS = 50_000_000                       # decompression-bomb guard (~50 MP)
 UI_PATH = Path(__file__).resolve().parent / "ui.html"
+# v1 is synchronous: how long a caller may sit on the socket before we tell them to use v2.
+# 8 people ahead x ~5-8 s each is the worst case a demo crowd produces; beyond that the app
+# should be polling, not holding a connection open.
+SYNC_WAIT_SECONDS = 90.0
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Load all available checkpoints once at startup (slow: ~0.5 GB of weights).
-    app.state.analyzer = SkinAnalyzer(checkpoint_dir="checkpoints")
+    analyzer = SkinAnalyzer(checkpoint_dir="checkpoints")
+    app.state.analyzer = analyzer
+
+    # Every inference - v1 and v2 alike - goes through ONE FIFO queue. See serve/queue.py for
+    # why parallel inference on a CPU host is strictly worse than serial.
+    def _done(scan_id: str, raw: dict) -> None:
+        store.finish_job(scan_id, schema.normalise(raw), raw=raw)
+
+    app.state.queue = InferenceQueue(analyzer.analyze, _done, store.fail_job)
     yield
 
 
@@ -81,16 +103,12 @@ def health(request: Request):
             "init_error": a.face_init_error,
             "last_detect_status": a.last_face_status,
         },
+        "queue": request.app.state.queue.stats(),
     }
 
 
-@app.post("/analyze")
-async def analyze(request: Request, file: UploadFile = File(...)):
-    a: SkinAnalyzer = request.app.state.analyzer
-    if not a.loaded:
-        raise HTTPException(status_code=503, detail="No models loaded (checkpoints/ empty).")
-
-    raw = await file.read()
+def _decode(raw: bytes) -> np.ndarray:
+    """Validate and decode an upload. Raises the right HTTP error for each way it can be bad."""
     if not raw:
         raise HTTPException(status_code=400, detail="Empty upload.")
     if len(raw) > MAX_UPLOAD_BYTES:
@@ -99,36 +117,9 @@ async def analyze(request: Request, file: UploadFile = File(...)):
             detail=f"Image too large ({len(raw) // (1024 * 1024)} MB). "
                    f"Max {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.",
         )
-
     try:
         img = Image.open(io.BytesIO(raw))
-        # verify()/size before decoding pixels: a small PNG can claim enormous dimensions
-        w, h = img.size
-        if w * h > MAX_PIXELS:
-            raise HTTPException(status_code=413, detail=f"Image too large: {w}x{h} pixels.")
-        image = img.convert("RGB")
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(status_code=400, detail="Could not read image.")
-
-    return a.analyze(np.array(image))
-
-
-# ---------------------------------------------------------------------------
-# v2 — async scans, per-subject history, and a normalised metric envelope.
-#
-# The v1 POST /analyze above stays exactly as it is (the bundled UI uses it, and it is the
-# simplest thing that works for a single image). v2 adds the shape documented commercial APIs
-# use: submit -> poll -> optionally accumulate under a subject.
-# ---------------------------------------------------------------------------
-def _decode(raw: bytes) -> np.ndarray:
-    if not raw:
-        raise HTTPException(status_code=400, detail="Empty upload.")
-    if len(raw) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="Image too large.")
-    try:
-        img = Image.open(io.BytesIO(raw))
+        # size before decoding pixels: a small PNG can claim enormous dimensions
         w, h = img.size
         if w * h > MAX_PIXELS:
             raise HTTPException(status_code=413, detail=f"Image too large: {w}x{h} pixels.")
@@ -139,36 +130,70 @@ def _decode(raw: bytes) -> np.ndarray:
         raise HTTPException(status_code=400, detail="Could not read image.")
 
 
-def _run_scan(analyzer: SkinAnalyzer, scan_id: str, arr: np.ndarray) -> None:
-    """Executed in FastAPI's threadpool via BackgroundTasks. Must never raise out."""
-    try:
-        store.finish_job(scan_id, schema.normalise(analyzer.analyze(arr)))
-    except Exception as e:
-        store.fail_job(scan_id, f"{type(e).__name__}: {e}")
+@app.post("/analyze")
+async def analyze(request: Request, file: UploadFile = File(...)):
+    """v1: synchronous. Upload, wait, get the analysis JSON.
 
-
-@app.post("/v2/scans", status_code=202)
-async def create_scan(request: Request, background: BackgroundTasks,
-                      file: UploadFile = File(...),
-                      subject_id: Optional[str] = Form(None)):
-    """Submit an image for analysis. Returns immediately with a scan_id to poll.
-
-    The image is decoded and validated synchronously (so a bad upload fails fast with a real
-    error) and only the inference runs in the background. Pass an optional `subject_id` to
-    accumulate results for one person over time - no image is ever stored, only scores.
+    Goes through the same FIFO queue as v2, so a burst of uploads is served in order rather
+    than all at once. If the wait exceeds SYNC_WAIT_SECONDS the caller gets a 503 that carries
+    the scan_id and where it stands - the result is still coming and can be fetched from
+    /v2/scans/{scan_id}. Under a crowd, use v2 and poll instead.
     """
     a: SkinAnalyzer = request.app.state.analyzer
     if not a.loaded:
         raise HTTPException(status_code=503, detail="No models loaded (checkpoints/ empty).")
     arr = _decode(await file.read())
+    q: InferenceQueue = request.app.state.queue
+    scan_id = store.create_job(None)
+    q.submit(scan_id, arr)
+    # Wait in the threadpool, not on the event loop, or one slow request would stall every
+    # other coroutine (health checks, polls) for the duration.
+    from starlette.concurrency import run_in_threadpool
+    finished = await run_in_threadpool(q.wait, scan_id, SYNC_WAIT_SECONDS)
+    if not finished:
+        raise HTTPException(
+            status_code=503,
+            detail={"message": "Still queued - the server is busy. Poll for the result.",
+                    "scan_id": scan_id, "poll": f"/v2/scans/{scan_id}",
+                    "queue": q.status(scan_id)},
+        )
+    job = store.pop_job(scan_id)
+    if not job or job["status"] != "ready":
+        raise HTTPException(status_code=500,
+                            detail=(job or {}).get("error") or "Analysis failed.")
+    return job["raw"]
+
+
+# ---------------------------------------------------------------------------
+# v2 — async scans, per-subject history, and a normalised metric envelope.
+#
+# The shape documented commercial APIs use, and the right one for a phone app on a busy
+# server: submit -> poll (with queue position + ETA) -> optionally accumulate under a subject.
+# ---------------------------------------------------------------------------
+@app.post("/v2/scans", status_code=202)
+async def create_scan(request: Request,
+                      file: UploadFile = File(...),
+                      subject_id: Optional[str] = Form(None)):
+    """Submit an image for analysis. Returns immediately with a scan_id and queue position.
+
+    The image is decoded and validated synchronously (so a bad upload fails fast with a real
+    error); the inference runs in the FIFO queue. Pass an optional `subject_id` to accumulate
+    results for one person over time - no image is ever stored, only scores.
+    """
+    a: SkinAnalyzer = request.app.state.analyzer
+    if not a.loaded:
+        raise HTTPException(status_code=503, detail="No models loaded (checkpoints/ empty).")
+    arr = _decode(await file.read())
+    q: InferenceQueue = request.app.state.queue
     scan_id = store.create_job(subject_id)
-    background.add_task(_run_scan, a, scan_id, arr)
+    ahead = q.submit(scan_id, arr)
     return {"scan_id": scan_id, "status": "pending", "poll": f"/v2/scans/{scan_id}",
-            "typical_seconds": 10, "note": "First request after idle includes a cold start."}
+            "queue": {"ahead": ahead, "eta_seconds": round((ahead + 1) * q.stats()["avg_seconds"], 1)},
+            "note": "Poll every 1-2 s. `queue.ahead` is how many scans run before yours."}
 
 
 @app.get("/v2/scans/{scan_id}")
-def get_scan(scan_id: str):
+def get_scan(request: Request, scan_id: str):
     job = store.get_job(scan_id)
     if not job:
         raise HTTPException(status_code=404, detail="Unknown or expired scan_id.")
@@ -177,7 +202,17 @@ def get_scan(scan_id: str):
         out["result"] = job["result"]
     elif job["status"] == "failed":
         out["error"] = job["error"]
+    else:
+        # still waiting: tell the phone exactly where it stands so it can show a real
+        # progress message instead of a spinner
+        out["queue"] = request.app.state.queue.status(scan_id) or {"ahead": 0, "running": True}
     return out
+
+
+@app.get("/v2/queue")
+def queue_stats(request: Request):
+    """How busy the server is right now. An app can show this before the user even taps."""
+    return request.app.state.queue.stats()
 
 
 @app.get("/v2/subjects/{subject_id}/scans")
