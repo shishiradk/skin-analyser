@@ -1,0 +1,229 @@
+# Skin Analyser API — client contract
+
+For the app developer. Everything here is captured from real responses, not written from
+memory. The server is `serve/api.py`; if this document and the server disagree, the server
+wins and this document has a bug — tell the backend owner.
+
+**Base URL** — whatever the backend owner gives you on the day. Examples:
+
+| Where | URL | Notes |
+|---|---|---|
+| Laptop on the room's hotspot | `http://192.168.43.1:8000` | **Use this for the demo.** No internet, no cold start |
+| Public Space | `https://shishir11-skin-analyser-api.hf.space` | Sleeps when idle → first request takes ~30–60 s |
+
+Make the base URL a setting in the app. Do not hard-code it.
+
+---
+
+## The one flow to implement
+
+```
+POST /v2/scans   (multipart, field "file")        → 202  { scan_id, queue: {ahead, eta_seconds} }
+loop every 1–2 s:
+  GET /v2/scans/{scan_id}                          → { status: "pending", queue: {ahead, eta_seconds} }
+                                                    → { status: "ready",   result: {...} }
+                                                    → { status: "failed",  error: "..." }
+```
+
+That is the whole thing. **Use v2, not `/analyze`.** On demo day many phones hit one CPU at
+once and the server serialises them; `queue.ahead` is how many scans run before yours. Show
+it. "3 ahead of you, ~15 s" keeps people waiting; a spinner makes them re-tap, and every
+re-tap goes to the back of the line.
+
+Do not retry a pending scan by submitting again. Keep polling the `scan_id` you have.
+
+---
+
+## Endpoints
+
+### `POST /v2/scans` → `202 Accepted`
+
+Multipart form. Field `file` = the image (JPEG or PNG; the phone's camera JPEG is fine).
+Optional form field `subject_id` (any string you choose, e.g. a UUID you generate per user)
+— pass it if you want history for that person. **No image is ever stored, only scores.**
+
+```json
+{
+  "scan_id": "7b57dd6efe014484a1831faceac2e942",
+  "status": "pending",
+  "poll": "/v2/scans/7b57dd6efe014484a1831faceac2e942",
+  "queue": { "ahead": 0, "eta_seconds": 5.1 },
+  "note": "Poll every 1-2 s. `queue.ahead` is how many scans run before yours."
+}
+```
+
+Limits: 12 MB, 50 megapixels. Send a photo, not a raw capture.
+
+Errors: `400` not an image · `413` too big · `503` no models loaded (server misconfigured).
+
+### `GET /v2/scans/{scan_id}`
+
+While waiting:
+
+```json
+{ "scan_id": "…", "subject_id": null, "status": "pending",
+  "created_at": 1789092192.3, "finished_at": null,
+  "queue": { "ahead": 2, "running": false, "eta_seconds": 15.3 } }
+```
+
+`running: true` means it is being analysed right now (`ahead` is 0).
+
+When done — `status: "ready"` and a `result` object, documented below.
+
+`404` = unknown or expired (results live 30 minutes). `status: "failed"` carries an `error`
+string; show a generic "couldn't analyse this photo, try again" and let them retake.
+
+### `GET /v2/queue`
+
+```json
+{ "pending": 3, "running": 1, "workers": 1, "avg_seconds": 5.1, "measured": 20 }
+```
+
+Optional: call it before the user taps, and show "server is busy, ~20 s wait" up front.
+
+### `GET /v2/subjects/{subject_id}/scans`
+
+Newest first. Scores only. `storage.storage_is_ephemeral: true` on the free Space means
+history vanishes on restart — if history is a feature, keep a copy on the phone.
+
+### `GET /v2/metrics`
+
+What each metric is, what it was trained on, and — deliberately — what the API does **not**
+measure. Good source for an "About" screen.
+
+### `GET /health`
+
+`status: "ok"` and `loaded` lists the 5 models. Use it to check the base URL before the demo.
+
+---
+
+## The `result` object
+
+```json
+{
+  "schema_version": "2.0",
+  "face_detected": true,
+  "image_quality": { … },
+  "metrics": [ … 5 entries … ],
+  "models": { … },
+  "missing_models": [],
+  "disclaimer": "Research demo. Not a medical device and not medical advice. Cosmetic appearance signals only - no diagnosis is offered or implied."
+}
+```
+
+**Always show the disclaimer.** Somewhere visible on the results screen.
+
+### `image_quality`
+
+```json
+{
+  "score": 0.83,
+  "usable": true,
+  "checks": [
+    { "id": "face_detected", "label": "Face found", "pass": true, "score": 1.0, "value": "yes", "hint": "…" },
+    { "id": "face_size",     "label": "Face size",  "pass": true, "score": 0.9, "value": "412 px", "hint": "…" },
+    { "id": "sharpness",     … }, { "id": "exposure", … }, { "id": "frontality", … }, { "id": "framing", … }
+  ]
+}
+```
+
+Always exactly these six, always in this order. Each `hint` is a one-line instruction written
+for the user ("Move closer", "Face the camera straight on") — show the hints of the checks that
+failed as retake guidance. `usable: false` means the scores are unreliable: still show them if
+you like, but say so, and offer a retake.
+
+### `metrics` — five entries, matched by `id`
+
+Every entry has `id`, `name` (display label), `type`, `label_provenance`, `basis`. The rest
+depends on `type`. **Switch on `type`, not on `id`** — that way a new metric renders without
+an app update.
+
+**`type: "severity"`** — `acne` ("Breakouts") and `wrinkle` ("Fine lines & wrinkles")
+
+```json
+{ "id": "acne", "name": "Breakouts", "type": "severity",
+  "score": 38.0,               // 0–100, for a bar
+  "grade": 0, "grade_max": 3,  // ordinal grade, 0 = lowest
+  "grade_label": "mild",       // the word to display
+  "confidence": 0.50, "low_confidence": true,
+  "probabilities": { "mild": 0.50, "moderate": 0.11, "severe": 0.15, "very_severe": 0.24 },
+  "label_provenance": "REAL human labels (ACNE04, 1,457 images)",
+  "basis": "…" }
+```
+
+`wrinkle` additionally carries `coverage_percent`. Grade labels: acne `mild / moderate /
+severe / very_severe`; wrinkle `none / mild / moderate / severe`. When `low_confidence` is
+true, soften the display (e.g. "possibly mild").
+
+**`type: "classification"`** — `skin_type`
+
+```json
+{ "id": "skin_type", "name": "Skin type", "type": "classification",
+  "label": "normal", "confidence": 0.67, "low_confidence": false,
+  "probabilities": { "oily": 0.2, "dry": 0.13, "normal": 0.67 } }
+```
+
+**`type: "scalar"`** — `age` ("Perceived age")
+
+```json
+{ "id": "age", "name": "Perceived age", "type": "scalar",
+  "value": 46, "unit": "years",
+  "uncertainty": 6,
+  "uncertainty_basis": "validation MAE for the 40-49 age band …",
+  "global_mae_years": 4.23 }
+```
+
+Display as **"46 ± 6"** or "around 46", never a bare number — the model is honest about its
+error and the UI should be too. `uncertainty` changes with the predicted age (≈3 at 25, ≈6 at
+45, ≈9 at 90).
+
+**`type: "region"`** — `t_zone`
+
+```json
+{ "id": "t_zone", "name": "T-zone", "type": "region",
+  "t_zone_percent_of_face": 31.4,
+  "class_areas": { "background": 0.62, "t_zone": 0.12, "general_oily": 0.26 },
+  "measures": "anatomical T-zone region (oil-prone by dermatological convention); NOT a measurement of oil, sebum or shine" }
+```
+
+This is **geometry, not oiliness** — read the `measures` string. For "is my skin oily", use
+`skin_type`. If you have nothing to draw with it, it is fine to not display it.
+
+### `models`
+
+Per-model card: `name`, `architecture`, `validation`, `label_provenance`, `limits` (and
+`fairness` on `age`). For an About/Info screen. `missing_models` lists any that failed to
+load — normally empty.
+
+---
+
+## Photo guidance to build into the capture screen
+
+The quality checks fail for predictable reasons. Prevent them before upload:
+
+- **Face fills the frame.** Below ~400 px across, fine detail can't be measured and the
+  sharpness check will fail *even on a perfectly focused photo* — the hint will say "move
+  closer", believe it.
+- **Face the camera straight on.** Frontality is estimated from the face box.
+- **Even light, no window behind them.** Exposure clipping erases the texture the wrinkle
+  model reads.
+- **Hold still, tap to focus.** Only matters once the face is big enough.
+- Send the camera's JPEG at a sane size (≤ 2000 px long side is plenty). Don't send 12 MP.
+
+---
+
+## Timings to design around
+
+| | |
+|---|---|
+| One scan, laptop CPU | ~5 s |
+| One scan, free Space | ~6–8 s, plus 30–60 s if it was asleep |
+| N phones at once | first gets ~5 s, each next one +5 s — **show `queue.ahead`** |
+| Result lifetime | 30 minutes, then `404` |
+
+## Things the API will never do
+
+- Store or return the photo. Analysed in memory, discarded.
+- Name a disease. It reports cosmetic appearance signals only.
+- Measure dark circles, pigmentation, redness, pores, or oil/sebum — see `GET /v2/metrics`
+  → `not_measured` for why. Don't invent UI for these.
