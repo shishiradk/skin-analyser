@@ -38,7 +38,7 @@ from __future__ import annotations
 import os
 import warnings
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -131,6 +131,81 @@ def _state_dict(ckpt):
     return ckpt
 
 
+# ----------------------------------------------------------------------------
+# Crop regimes
+#
+# A detector box (x, y, w, h) plus optional 5-point landmarks -> the region a model is fed.
+# These are the regimes nb-09 scored on 3,402 held-out faces through the deployed age model
+# (MAE, lower is better; "aligned baseline" = the training-style crop, 4.275):
+#
+#     sq1.0   4.315   square, side = max(w,h), centred on the box   <- adopted for age
+#     box     4.423   the raw detector box
+#     serve   4.945   x[-0.25w,+1.25w] y[-0.45h,+1.20h]             <- historical default
+#     full    4.941   no detection at all
+#
+# `serve` scored the same as feeding the whole image: the expansion is so large that on most
+# photos it runs off the frame (75% of crops clipped at a border) and the face ends up at
+# ~40% of the 224 px input. The models trained on tight crops never saw that. Any model whose
+# checkpoint records a `crop_regime` is fed that regime; the rest keep `serve` because that
+# is what THEY were validated against, and nobody has measured them under anything else.
+# ----------------------------------------------------------------------------
+_Box = Tuple[float, float, float, float]
+
+
+def _clip_crop(img: np.ndarray, x1: float, y1: float, x2: float, y2: float) -> Optional[np.ndarray]:
+    h, w = img.shape[:2]
+    x1, y1, x2, y2 = int(max(0, x1)), int(max(0, y1)), int(min(w, x2)), int(min(h, y2))
+    return img[y1:y2, x1:x2] if (x2 - x1 >= 24 and y2 - y1 >= 24) else None
+
+
+def _crop_serve(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
+    bx, by, bw, bh = box
+    return _clip_crop(img, bx - 0.25 * bw, by - 0.45 * bh, bx + 1.25 * bw, by + 1.20 * bh)
+
+
+def _crop_box(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
+    bx, by, bw, bh = box
+    return _clip_crop(img, bx, by, bx + bw, by + bh)
+
+
+def _crop_sq(k: float):
+    def f(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
+        bx, by, bw, bh = box
+        cx, cy, side = bx + bw / 2, by + bh / 2, k * max(bw, bh)
+        return _clip_crop(img, cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
+    return f
+
+
+def _crop_aligned(k: float):
+    """Eyes rotated level about their midpoint, then the square crop. Needs YuNet landmarks;
+    without them (Haar fallback) it degrades to the unrotated square of the same size."""
+    sq = _crop_sq(k)
+
+    def f(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
+        if lm is None or len(lm) < 2:
+            return sq(img, box, None)
+        (rx, ry), (lx, ly) = lm[0], lm[1]
+        ang = float(np.degrees(np.arctan2(ly - ry, lx - rx)))
+        ex, ey = (rx + lx) / 2, (ry + ly) / 2
+        M = cv2.getRotationMatrix2D((float(ex), float(ey)), ang, 1.0)
+        h, w = img.shape[:2]
+        rot = cv2.warpAffine(img, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        bx, by, bw, bh = box
+        cx, cy = M @ np.array([bx + bw / 2, by + bh / 2, 1.0])
+        side = k * max(bw, bh)
+        return _clip_crop(rot, cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
+    return f
+
+
+_CROP_REGIMES = {
+    "serve": _crop_serve,
+    "box": _crop_box,
+    **{f"sq{k}": _crop_sq(k) for k in (1.0, 1.2, 1.4, 1.6)},
+    **{f"aligned{k}": _crop_aligned(k) for k in (1.0, 1.2, 1.4)},
+}
+DEFAULT_CROP_REGIME = "serve"
+
+
 def _preprocess(img_rgb: np.ndarray, size: int) -> torch.Tensor:
     """RGB uint8 HxWx3 -> (1,3,size,size) ImageNet-normalised float tensor."""
     x = cv2.resize(img_rgb, (size, size), interpolation=cv2.INTER_LINEAR).astype(np.float32) / 255.0
@@ -154,7 +229,8 @@ class SkinAnalyzer:
         "acne_severity": (["acne_severity_dinov2_final.pt", "acne_severity_dinov2_last.pt",
                            "acne_severity_dinov2_best.pt"], 224),
         "oily_seg": (["seg_unetpp_final.pt", "seg_unetpp_best.pt", "segmentation.pth"], 512),
-        "age": (["age_volo_mivolo_final.pt", "age_volo_mivolo_last.pt",
+        "age": (["age_volo_v3_final.pt",
+                 "age_volo_mivolo_final.pt", "age_volo_mivolo_last.pt",
                  "age_vitb16_final.pt", "age_vitb16_last.pt"], 224),
         "wrinkle": (["wrinkle_seg_1024_final.pt", "wrinkle_seg_unetpp_final.pt",
                      "wrinkle_seg_unetpp_last.pt", "wrinkle_seg_best.pt"], 512),
@@ -171,6 +247,13 @@ class SkinAnalyzer:
         self.missing: List[str] = []
         self.wrinkle_thresholds: List[float] = list(self._DEFAULT_WRINKLE_THRESHOLDS)
         self.age_mae_years: float = 4.23   # overwritten per the age ckpt actually loaded
+        # Which crop each model is fed. Every model was trained on some crop geometry, and
+        # nb-09 measured what serving the wrong one costs the age model: +0.67 y MAE, with
+        # the production crop scoring the same as no face detection at all. A checkpoint that
+        # records its `crop_regime` is served that regime; anything else gets "serve", the
+        # historical default. See _crop_for().
+        self.crop_regime: Dict[str, str] = {}
+        self.age_mae_by_decade: Optional[Dict[int, float]] = None
         self.face_init_error: Optional[str] = None
         self.last_face_status: str = "not_run"
         self._face_backend: Optional[str] = None
@@ -222,7 +305,20 @@ class SkinAnalyzer:
                     size = 1024
                 # report the MAE belonging to the checkpoint that actually loaded
                 if key == "age":
-                    self.age_mae_years = 4.40 if "vitb16" in path.name.lower() else 4.23
+                    if isinstance(ckpt, dict) and isinstance(ckpt.get("mae"), (int, float)):
+                        self.age_mae_years = round(float(ckpt["mae"]), 2)
+                    else:
+                        self.age_mae_years = 4.40 if "vitb16" in path.name.lower() else 4.23
+                    mbd = ckpt.get("mae_by_decade") if isinstance(ckpt, dict) else None
+                    if isinstance(mbd, dict) and mbd:
+                        self.age_mae_by_decade = {int(k): float(v) for k, v in mbd.items()}
+                # a checkpoint that names its training crop is served that crop
+                regime = ckpt.get("crop_regime") if isinstance(ckpt, dict) else None
+                if isinstance(regime, str) and regime in _CROP_REGIMES:
+                    self.crop_regime[key] = regime
+                elif isinstance(regime, str):
+                    warnings.warn(f"[{key}] unknown crop_regime {regime!r} in {path.name}; "
+                                  f"serving the default crop")
                 sd = _state_dict(ckpt)
                 model.load_state_dict(sd, strict=True)
                 model.to(self.device).eval()
@@ -269,19 +365,19 @@ class SkinAnalyzer:
             self.face_init_error = (self.face_init_error or "") + f" | haar {type(e).__name__}: {e}"
         return None
 
-    def _detect_and_crop_face(self, image_rgb: np.ndarray):
-        """Return (face_crop, found, box) for the largest detected face, expanded to include
-        forehead + chin like the aligned training data; else (image, False, None).
+    def _detect_face(self, image_rgb: np.ndarray):
+        """Return (box, landmarks) for the largest detected face, or (None, None).
 
-        `box` is the RAW detector box (x, y, w, h) in ORIGINAL-image pixels — NOT the expanded
-        crop. It is returned rather than stashed on self because FastAPI runs the sync analyze()
-        in a threadpool, so an instance attribute would leak across concurrent requests.
+        `box` is the RAW detector box (x, y, w, h) in ORIGINAL-image pixels. `landmarks` is
+        the YuNet 5-point array (right eye, left eye, nose, mouth corners) in the same pixels,
+        or None under the Haar fallback. Both are returned rather than stashed on self because
+        FastAPI runs the sync analyze() in a threadpool, so an instance attribute would leak
+        across concurrent requests.
         """
         if self._face_detector is None:
             self.last_face_status = "no_detector"
-            return image_rgb, False, None
+            return None, None
         h, w = image_rgb.shape[:2]
-        box = None  # (bx, by, bw, bh) in pixels
         try:
             if self._face_backend == "yunet":
                 bgr = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR)
@@ -291,57 +387,79 @@ class SkinAnalyzer:
                 _, faces = self._face_detector.detect(small)
                 if faces is not None and len(faces):
                     f = max(faces, key=lambda r: r[2] * r[3])
-                    box = (f[0] / scale, f[1] / scale, f[2] / scale, f[3] / scale)
+                    box = (float(f[0] / scale), float(f[1] / scale),
+                           float(f[2] / scale), float(f[3] / scale))
+                    lm = (np.asarray(f[4:14], dtype=np.float32) / scale).reshape(5, 2)
+                    self.last_face_status = f"ok:{self._face_backend}"
+                    return box, lm
             else:  # haar
                 gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
                 faces = self._face_detector.detectMultiScale(
                     gray, scaleFactor=1.1, minNeighbors=5, minSize=(60, 60))
                 if len(faces):
                     fx, fy, fw, fh = max(faces, key=lambda r: r[2] * r[3])
-                    box = (float(fx), float(fy), float(fw), float(fh))
+                    self.last_face_status = f"ok:{self._face_backend}"
+                    return (float(fx), float(fy), float(fw), float(fh)), None
         except Exception as e:
             self.last_face_status = f"process_error: {type(e).__name__}: {e}"
-            return image_rgb, False, None
+            return None, None
+        self.last_face_status = "no_detection"
+        return None, None
+
+    def _crop_for(self, key: str, image_rgb: np.ndarray, box, lm) -> np.ndarray:
+        """The region model `key` is fed: its checkpoint's crop regime if it declared one,
+        else the historical default. Falls back to the whole image when no face was found or
+        the crop degenerates - that path is measurably worse (nb-09: 4.94 vs 4.31 y for age)
+        and the quality gate is what tells the user."""
         if box is None:
-            self.last_face_status = "no_detection"
+            return image_rgb
+        regime = self.crop_regime.get(key, DEFAULT_CROP_REGIME)
+        crop = _CROP_REGIMES[regime](image_rgb, box, lm)
+        return crop if crop is not None else image_rgb
+
+    def _detect_and_crop_face(self, image_rgb: np.ndarray):
+        """Compatibility shim for callers that want one default crop: (crop, found, box)."""
+        box, lm = self._detect_face(image_rgb)
+        if box is None:
             return image_rgb, False, None
-        bx, by, bw, bh = box
-        # expand: extra on top (forehead), a bit on sides and chin
-        x1 = int(max(0, bx - 0.25 * bw)); x2 = int(min(w, bx + 1.25 * bw))
-        y1 = int(max(0, by - 0.45 * bh)); y2 = int(min(h, by + 1.20 * bh))
-        if x2 - x1 < 24 or y2 - y1 < 24:
+        crop = _crop_serve(image_rgb, box, lm)
+        if crop is None:
             self.last_face_status = "box_too_small"
             return image_rgb, False, None
-        self.last_face_status = f"ok:{self._face_backend}"
-        return image_rgb[y1:y2, x1:x2], True, (float(bx), float(by), float(bw), float(bh))
+        return crop, True, box
 
     # -- inference ----------------------------------------------------------
     @torch.no_grad()
     def analyze(self, image_rgb: np.ndarray) -> Dict:
         if image_rgb.dtype != np.uint8:
             image_rgb = np.clip(image_rgb, 0, 255).astype(np.uint8)
-        # Crop to the detected face so each model sees an aligned face like its training
-        # data; fall back to the whole image when no face is found.
-        face_img, face_found, face_box = self._detect_and_crop_face(image_rgb)
+        # Detect once; crop PER MODEL. Each model is fed the crop geometry its checkpoint
+        # was validated under (see _crop_for), and falls back to the whole image when no face
+        # is found.
+        face_box, face_lm = self._detect_face(image_rgb)
+        face_found = face_box is not None
+        crop = lambda key: self._crop_for(key, image_rgb, face_box, face_lm)  # noqa: E731
         out: Dict = {"status": "success", "face_detected": face_found,
                      # assessed on the ORIGINAL upload (the geometric checks need original
                      # pixels), using the box this same detection produced — so the quality
                      # gate and the models can never disagree about which face was analysed.
                      "image_quality": quality.assess(image_rgb, face_box, face_found),
-                     "_loaded": list(self.loaded), "_missing": list(self.missing)}
+                     "_loaded": list(self.loaded), "_missing": list(self.missing),
+                     "_crop_regime": {k: self.crop_regime.get(k, DEFAULT_CROP_REGIME)
+                                      for k in self.loaded}}
 
         if "skin_type" in self.models:
-            out["skin_type"] = self._classify("skin_type", face_img, self.SKIN_TYPES)
+            out["skin_type"] = self._classify("skin_type", crop("skin_type"), self.SKIN_TYPES)
         if "acne_severity" in self.models:
-            r = self._classify("acne_severity", face_img, self.ACNE_GRADES)
+            r = self._classify("acne_severity", crop("acne_severity"), self.ACNE_GRADES)
             r["grade"] = r.pop("class_index")
             out["acne"] = r
         if "wrinkle" in self.models:
-            out["wrinkle"] = self._wrinkle_from_seg(face_img)
+            out["wrinkle"] = self._wrinkle_from_seg(crop("wrinkle"))
         if "age" in self.models:
-            out["age"] = self._estimate_age(face_img)
+            out["age"] = self._estimate_age(crop("age"))
         if "oily_seg" in self.models:
-            out["oily_regions"] = self._segment(face_img)
+            out["oily_regions"] = self._segment(crop("oily_seg"))
         return out
 
     def _classify(self, key: str, img: np.ndarray, labels: List[str]) -> Dict:
@@ -362,9 +480,15 @@ class SkinAnalyzer:
         logits = self.models["age"](x)
         probs = F.softmax(logits, dim=1)[0].cpu()
         bins = torch.arange(probs.shape[0], dtype=torch.float32)
-        return {"predicted_age": round(float((probs * bins).sum()), 1),
-                # report the MAE of whichever checkpoint actually loaded, not a constant
-                "mae_years": self.age_mae_years}
+        out = {"predicted_age": round(float((probs * bins).sum()), 1),
+               # report the MAE of whichever checkpoint actually loaded, not a constant
+               "mae_years": self.age_mae_years,
+               "crop_regime": self.crop_regime.get("age", DEFAULT_CROP_REGIME)}
+        if self.age_mae_by_decade:
+            # per-decade error measured for THIS checkpoint under THIS crop; schema.py
+            # uses it for the per-prediction uncertainty instead of a module constant
+            out["mae_by_decade"] = {int(k): round(v, 2) for k, v in self.age_mae_by_decade.items()}
+        return out
 
     def _wrinkle_from_seg(self, img: np.ndarray) -> Dict:
         """Binary wrinkle mask -> pixel coverage -> severity via the checkpoint's

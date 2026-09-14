@@ -24,7 +24,7 @@ Auth: X-API-Key on every endpoint except / and /health when API_KEYS is set (ser
 Rate limit per client and a hard queue cap return 429 with Retry-After.
 Every response carries X-Request-ID and X-API-Version.
 
-Every inference, v1 or v2, runs through ONE FIFO queue (serve/queue.py): on a CPU host,
+Every inference, v1 or v2, runs through ONE FIFO queue (serve/inference_queue.py): on a CPU host,
 parallel inference only makes everyone slower. The queue is what lets a phone show
 "3 ahead of you, ~15 s" instead of a spinner.
 """
@@ -44,7 +44,7 @@ from PIL import Image
 
 from serve import config, schema, security, store
 from serve.analyzer import SkinAnalyzer
-from serve.queue import InferenceQueue
+from serve.inference_queue import InferenceQueue
 
 log = logging.getLogger("skin.api")
 
@@ -73,7 +73,7 @@ async def lifespan(app: FastAPI):
     log.info("models loaded=%s missing=%s face=%s device=%s",
              analyzer.loaded, analyzer.missing, analyzer._face_backend, analyzer.device)
 
-    # Every inference - v1 and v2 alike - goes through ONE FIFO queue. See serve/queue.py for
+    # Every inference - v1 and v2 alike - goes through ONE FIFO queue. See serve/inference_queue.py for
     # why parallel inference on a CPU host is strictly worse than serial.
     def _done(scan_id: str, raw: dict) -> None:
         store.finish_job(scan_id, schema.normalise(raw), raw=raw)

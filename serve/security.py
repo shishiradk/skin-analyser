@@ -31,13 +31,19 @@ import time
 import uuid
 from typing import Deque, Dict, Optional
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Security
+from fastapi.security import APIKeyHeader
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
 from serve import config
 
 log = logging.getLogger("skin.access")
+
+# Declared as an OpenAPI security scheme so /docs shows an "Authorize" button and sends the
+# header on every "Try it out" - without this Swagger has nowhere to enter the key.
+_api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False,
+                               description="Set API_KEYS on the server; paste one of them here.")
 
 
 # --------------------------------------------------------------------------- identity
@@ -52,11 +58,10 @@ def client_id(request: Request) -> str:
 
 
 # --------------------------------------------------------------------------- auth
-def require_api_key(request: Request) -> None:
+def require_api_key(key: Optional[str] = Security(_api_key_header)) -> None:
     """FastAPI dependency. No-op when API_KEYS is unset (local / research Space)."""
     if not config.AUTH_REQUIRED:
         return
-    key = request.headers.get("x-api-key")
     if not key or key not in config.API_KEYS:
         raise HTTPException(status_code=401, detail="Missing or invalid X-API-Key.",
                             headers={"WWW-Authenticate": "ApiKey"})

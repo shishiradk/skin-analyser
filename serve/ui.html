@@ -568,7 +568,7 @@ footer b{color:var(--text-2)}
       }
     }, 100);
 
-    /* The v2 flow: submit, then poll. The server does ONE scan at a time (see serve/queue.py),
+    /* The v2 flow: submit, then poll. The server does ONE scan at a time (see serve/inference_queue.py),
        so when several people tap at once each of them is told exactly where they stand. This
        is the loop the app should copy. */
     function showQueue(q) {

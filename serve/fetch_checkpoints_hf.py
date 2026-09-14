@@ -20,18 +20,24 @@ FILES = [
     "checkpoints/classifier_dinov2_final.pt",       # skin_type
     "checkpoints/acne_severity_dinov2_final.pt",    # acne_severity
     "checkpoints/seg_unetpp_final.pt",              # oily_seg (T-zone)
-    "checkpoints/age_volo_mivolo_final.pt",         # age
+    "checkpoints/age_volo_mivolo_final.pt",         # age v2 (fallback)
     "checkpoints/wrinkle_seg_1024_final.pt",        # wrinkle
     "models/yunet.onnx",                            # face detector
+]
+# Newer checkpoints the analyzer prefers when present. Fetched if the Space has them, skipped
+# without failing if it does not yet - so a build can run before and after a model upgrade.
+OPTIONAL = [
+    "checkpoints/age_volo_v3_final.pt",             # age v3: serving-crop trained, MAE 4.15
 ]
 
 
 def main() -> None:
     from huggingface_hub import hf_hub_download
+    from huggingface_hub.utils import EntryNotFoundError
 
     import shutil
 
-    for remote in FILES:
+    for remote in FILES + OPTIONAL:
         # keep the Space's layout: checkpoints/*.pt and models/yunet.onnx, exactly where
         # serve/analyzer.py looks for them
         local = remote
@@ -40,7 +46,13 @@ def main() -> None:
             print(f"[have] {local}", flush=True)
             continue
         print(f"[get ] {local}  <-  {REPO_ID}", flush=True)
-        path = hf_hub_download(repo_id=REPO_ID, repo_type="space", filename=remote)
+        try:
+            path = hf_hub_download(repo_id=REPO_ID, repo_type="space", filename=remote)
+        except EntryNotFoundError:
+            if remote in OPTIONAL:
+                print(f"[skip] {local} not on the Space yet (optional)", flush=True)
+                continue
+            raise
         shutil.copy2(path, local)          # hf_hub_download caches; copy out flat
 
     have = sorted(f for f in os.listdir(DEST) if f.endswith(".pt"))

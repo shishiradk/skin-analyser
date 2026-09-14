@@ -63,14 +63,22 @@ MODEL_CARD: Dict[str, Dict[str, str]] = {
     },
     "age": {
         "name": "Perceived age",
-        "architecture": "VOLO-d1 (MiVOLO init), ordinal 101-bin, expected-value decode",
-        "validation": "MAE 4.23 years (RMSE 6.20, within-5y 69.5%)",
-        "label_provenance": "REAL human labels (UTKFace, 23,708 images)",
-        "limits": "Error is NOT uniform. Measured on the 3,556-image held-out split "
-                  "(notebooks/08-age-fairness-audit.ipynb): MAE rises from ~3.1y in the 20s to "
-                  "~6.3y past 40 and 8.6y at 90+, and the model regresses to the mean - it reads "
-                  "young faces older and old faces younger. A measured demographic gap also "
-                  "exists; see `fairness`.",
+        "architecture": "VOLO-d1 (v3: init from v2, which was MiVOLO init), ordinal 101-bin, "
+                        "expected-value decode",
+        "validation": "v3: MAE 4.15 years UNDER SERVING CONDITIONS (YuNet-cropped held-out "
+                      "faces; RMSE 6.09, within-5y 70.1%). v2 scored 4.23 on tight aligned crops "
+                      "but 4.97 on the crops it was actually served - that gap is what v3 fixes.",
+        "label_provenance": "REAL human labels: UTKFace (23,708) + APPA-REAL (7,591, "
+                            "document-verified real ages). Validated on 3,402 held-out UTKFace "
+                            "faces never trained on.",
+        "limits": "Error is NOT uniform. MAE rises from ~2.8y in the 20s to ~6y past 40 and "
+                  "8.7y at 90+, and the model regresses to the mean - it reads young faces older "
+                  "(+1.3y under 30) and old faces younger (-4y at 70, -8y at 90). The per-"
+                  "prediction `uncertainty` field carries the band for the predicted decade. "
+                  "Train/serve crop geometry now matches (the checkpoint records it: "
+                  "notebooks/09-age-serving-crop-audit.ipynb measured the mismatch at +0.67y). A "
+                  "measured demographic gap exists for v2; see `fairness` - not yet re-audited "
+                  "for v3.",
         "fairness": "Audited, not assumed. Max-min MAE gap across UTKFace's annotator-assigned "
                     "race groups: 1.51y (Black 4.72y worst, Asian 3.21y best; bootstrap 95% CI on "
                     "the gap [1.00, 2.07], and the best/worst group CIs do not overlap). Gender "
@@ -105,23 +113,29 @@ AGE_MAE_BY_DECADE: Dict[int, float] = {
 AGE_DECADE_UNDERPOWERED = {80, 90}   # n=70 and n=32 in the audit - wide CIs
 
 
-def _age_uncertainty(predicted_years: float) -> Dict[str, Any]:
+def _age_uncertainty(predicted_years: float,
+                     by_decade: Optional[Dict[int, float]] = None,
+                     global_mae: float = 4.23) -> Dict[str, Any]:
     """Uncertainty for THIS prediction, not the dataset average.
 
-    Honest caveat baked into the basis string: the audit measured MAE per TRUE-age decade, but
-    at inference we only have the PREDICTED age to index with. Because the model regresses to
+    `by_decade` is the per-decade MAE the loaded checkpoint carries (measured under the crop it
+    is actually served); the module constant is the v2 audit and only the fallback.
+
+    Honest caveat baked into the basis string: MAE is measured per TRUE-age decade, but at
+    inference we only have the PREDICTED age to index with. Because the model regresses to
     the mean, a face predicted at 45 may truly be 60 - so at the extremes this lookup is an
     approximation that, if anything, understates the error. It is still much closer than
-    quoting 4.23y for everyone.
+    quoting one number for everyone.
     """
+    table = by_decade or AGE_MAE_BY_DECADE
     d = int(max(0, min(90, int(predicted_years) // 10 * 10)))
-    mae = AGE_MAE_BY_DECADE.get(d, 4.23)
+    mae = table.get(d, global_mae)
     return {
         "uncertainty": round(mae),
         "uncertainty_basis": (
-            f"validation MAE for the {d}-{d + 9} age band ({mae:.2f}y), not the global 4.23y. "
-            "Indexed by the PREDICTED decade, so it is approximate at the extremes where the "
-            "model regresses to the mean."
+            f"validation MAE for the {d}-{d + 9} age band ({mae:.2f}y), not the global "
+            f"{global_mae:.2f}y. Indexed by the PREDICTED decade, so it is approximate at the "
+            "extremes where the model regresses to the mean."
             + (" This band was underpowered in the audit (n<100) - treat it as indicative."
                if d in AGE_DECADE_UNDERPOWERED else "")
         ),
@@ -248,8 +262,13 @@ def normalise(raw: Dict[str, Any]) -> Dict[str, Any]:
         yrs = g.get("predicted_age")
         mae = g.get("mae_years")
         val = round(float(yrs)) if isinstance(yrs, (int, float)) else None
-        unc = (_age_uncertainty(float(yrs)) if isinstance(yrs, (int, float))
-               else {"uncertainty": round(float(mae)) if isinstance(mae, (int, float)) else None,
+        # the analyzer forwards the checkpoint's own per-decade table when it has one
+        mbd_raw = g.get("mae_by_decade")
+        mbd = ({int(k): float(v) for k, v in mbd_raw.items()}
+               if isinstance(mbd_raw, dict) and mbd_raw else None)
+        gmae = float(mae) if isinstance(mae, (int, float)) else 4.23
+        unc = (_age_uncertainty(float(yrs), mbd, gmae) if isinstance(yrs, (int, float))
+               else {"uncertainty": round(gmae),
                      "uncertainty_basis": "global validation MAE of the deployed checkpoint"})
         metrics.append(_metric(
             "age", "scalar",
@@ -257,6 +276,7 @@ def normalise(raw: Dict[str, Any]) -> Dict[str, Any]:
             unit="years",
             **unc,
             global_mae_years=mae,
+            crop_regime=g.get("crop_regime"),
             basis="expected value over 101 age bins; rounded - a decimal would imply precision "
                   "this model does not have",
         ))

@@ -90,7 +90,7 @@ def make_client(tmp_path, monkeypatch):
         base.update(env or {})
         for k, v in base.items():
             monkeypatch.setenv(k, v)
-        for m in ("serve.config", "serve.security", "serve.store", "serve.queue", "serve.api"):
+        for m in ("serve.config", "serve.security", "serve.store", "serve.inference_queue", "serve.api"):
             if m in sys.modules:
                 importlib.reload(sys.modules[m])
             else:
