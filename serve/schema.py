@@ -77,18 +77,23 @@ MODEL_CARD: Dict[str, Dict[str, str]] = {
                   "prediction `uncertainty` field carries the band for the predicted decade. "
                   "Train/serve crop geometry now matches (the checkpoint records it: "
                   "notebooks/09-age-serving-crop-audit.ipynb measured the mismatch at +0.67y). A "
-                  "measured demographic gap exists for v2; see `fairness` - not yet re-audited "
-                  "for v3.",
-        "fairness": "Audited, not assumed. Max-min MAE gap across UTKFace's annotator-assigned "
-                    "race groups: 1.51y (Black 4.72y worst, Asian 3.21y best; bootstrap 95% CI on "
-                    "the gap [1.00, 2.07], and the best/worst group CIs do not overlap). Gender "
-                    "gap 0.47y (Male 4.45y, Female 3.98y). Those groups differ in age composition, "
-                    "which is the obvious confound - but age-standardising only narrows the race "
-                    "gap to ~1.30y (point estimate, no CI, and it covers just 71% of the age "
-                    "distribution for the Asian group), so age composition does NOT explain it "
-                    "away. This is evidence worth investigating, NOT proof of unfairness: UTKFace "
-                    "'race' is an annotator label rather than skin tone, group sizes differ, and "
-                    "label noise may itself differ by group.",
+                  "measured demographic gap persists in v3; see `fairness`.",
+        "fairness": "Audited on v3 itself, under its serving crop (eval/fairness_audit.py on the "
+                    "3,402 held-out faces; reports/age_fairness_audit_v3.json). Max-min MAE gap "
+                    "across UTKFace's annotator-assigned race groups: 1.53y (Black 4.77y worst, "
+                    "Others 3.24y best; Asian 3.42y, Indian 4.14y, White 4.25y; bootstrap 95% CI on "
+                    "the gap [1.07, 2.14]; best/worst CIs do not overlap). v3 improved every group "
+                    "EXCEPT Black faces, whose MAE was flat vs v2 (4.72y -> 4.77y) and whose mean "
+                    "signed error doubled (-0.72y -> -1.54y: v3 reads Black faces ~1.5y too young). "
+                    "Age-standardising leaves Black at 4.73y, so age composition does not explain "
+                    "it. Gender gap narrowed 0.47y -> 0.30y (Male 4.29y, Female 3.99y) and its "
+                    "signed CI [-0.01, +0.60] now straddles zero - not resolvable at this n. A "
+                    "plausible, UNTESTED mechanism for the Black-group result: the 7,591 APPA-REAL "
+                    "faces added in v3 shift the training prior toward that dataset's demographics. "
+                    "Evidence worth investigating, NOT proof of unfairness: UTKFace 'race' is an "
+                    "annotator label rather than skin tone, group sizes differ, and label noise may "
+                    "itself differ by group. v2 for history: gap 1.51y (Black 4.72 / Asian 3.21), "
+                    "gender 0.47y.",
     },
     "t_zone": {
         "name": "T-zone / facial regions",

@@ -4,7 +4,7 @@ Each task is self-contained: why it exists, exactly what to change, how to prove
 Work them in order within a priority band. Do not start a task whose **Blocked on** line names
 something a human has not done yet — do the agent-side half and stop.
 
-Last reconciled: 2026-09-15. T1, T4, T5, T6, T9 done by OpenCode (reviewed, corrected, committed).
+Last reconciled: 2026-09-15. T1, T4, T5, T6, T9 done by OpenCode (reviewed, corrected, committed); T2 done.
 
 ---
 
@@ -39,7 +39,7 @@ python -m uvicorn serve.api:app --port 8001         # real stack, needs checkpoi
 |---|---|---|
 | H1 | **Redeploy the Space**: `python -c "from huggingface_hub import login; login()"` then `python serve/deploy_hf.py` | The Space still serves **v2 age on the bad crop** (MAE 4.97 in production). Everything since `dcaf1c7` (auth, queue, delete, v3) is local only |
 | H2 | Space → Settings → Secrets → `API_KEYS` (before H1) | Or the redeploy goes up open |
-| H4 | Run whatever T2 / T3 push, with T4 | Fairness re-audit and the other models' crop audits |
+| H4 | Run what T3 pushes, with T4 | The other models' crop audits |
 | H5 | UptimeRobot on `/health`, 5-min, keyword `"status":"ok"` | Store reviewer's first tap must not hit a sleeping Space |
 | H6 | Put ~10 real face photos in `eval/images/` (gitignored) | Unblocks T8. Two visibly wrinkled, three young-and-clear |
 
@@ -75,7 +75,7 @@ or monkeypatch `_load_all` to a no-op and test the pure functions.
 **Done when.** `pytest tests/ -q` green with ≥ 8 new tests; `_read_age_meta` exists and
 `_load_all` calls it.
 
-### T2 · Re-run the fairness audit on v3 under the serving crop  `[agent writes · H4 runs]`
+### ~~T2 · Re-run the fairness audit on v3 under the serving crop~~  `DONE 2026-09-15`
 
 **Why.** `schema.MODEL_CARD["age"]["fairness"]` still describes **v2**. The card says so ("not
 yet re-audited for v3"), which is honest but temporary. v3 changed the data (APPA-REAL) and the
@@ -99,8 +99,11 @@ and change only:
 **Then, when the human pastes the log:** update `MODEL_CARD["age"]["fairness"]` with the v3
 numbers, keep the v2 paragraph as history, commit `reports/age_fairness_audit_v3.json`.
 
-**Done when.** Notebook pushed and syntax-checked (`ast.parse` every code cell); after the run,
-the card's `fairness` string names v3 and the crop it was measured under.
+**Outcome.** Did not need Kaggle: both CSVs were already local, so nb-08's statistics were
+ported to `eval/fairness_audit.py` (replicates the v2 numbers to 6e-5) and run on v3's own
+serving-crop predictions. v3 improved every group EXCEPT Black faces (4.72 -> 4.77, signed error
+-0.72 -> -1.54); race gap 1.53 y persists; gender gap narrowed to 0.30 and straddles zero. Card
+updated; `reports/age_fairness_audit_v3.json`. Re-run for any future checkpoint in seconds.
 
 ### T3 · Crop audit for the other four models  `[agent writes · H4 runs]`
 
@@ -269,4 +272,5 @@ dataset refs in `GUIDE.md §1`.
 `eval/invariants.py` harness · queue with position/ETA · API keys, rate limit, delete/export,
 retention · store-readiness docs · GitHub CI + keep-alive · age v3 serving-crop fix ·
 "mild acne" display fix · fp16 metadata-loss fix · sharpness hint fix · `queue.py` rename ·
-crop-regime tests (55) · v3b evaluated · docs/04 v3 section · app.py removed · crop tag on test page.
+crop-regime tests (55) · v3b evaluated · docs/04 v3 section · app.py removed · crop tag on test page ·
+fairness audit ported to eval/fairness_audit.py and run on v3.
