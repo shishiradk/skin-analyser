@@ -259,11 +259,13 @@ correction. **Low priority**: nice for the demo, irrelevant to marks.
 
 ## P3 — only if there is time
 
-### T12 · Fast mode for crowds  `[agent]`
+### T12 · Fast mode for crowds  `[agent · measurement folded into nb10, waits on H4]`
 
 Wrinkle at 1024 px is 3.4 s of the 5 s scan. Add `INFERENCE_FAST=1` → serve wrinkle at 512 px.
-**Measure the Dice cost first** on the nb-06 val masks (the 1024 model at 512 input) and put the
-number in the model card; if Dice drops below 0.55 do not ship the switch. Report it in
+**Measure the Dice cost first** — nb10's wrinkle section now does this (`fast_mode_512` in
+`serving_crop_audit.json`: Dice @512 vs @1024 on the serve crop, paired CI, severity agreement,
+ms/img) and prints whether the 0.55 threshold is met. Do not write the switch until that number
+exists; if Dice drops below 0.55 do not ship it. Report it in
 `/health.config` so the demo operator can see which mode is on.
 
 ### T13 · Promote winning Kaggle outputs to datasets  `[agent]`
