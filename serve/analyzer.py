@@ -206,6 +206,25 @@ _CROP_REGIMES = {
 DEFAULT_CROP_REGIME = "serve"
 
 
+def _read_age_meta(ckpt):
+    """Extract age-specific metadata from a checkpoint dict.
+
+    Returns (mae, by_decade, crop_regime) where any field may be None.
+    Unknown crop_regime strings are returned as None (callers warn).
+    """
+    if not isinstance(ckpt, dict):
+        return None, None, None
+    mae = round(float(ckpt["mae"]), 2) if isinstance(ckpt.get("mae"), (int, float)) else None
+    raw_mbd = ckpt.get("mae_by_decade")
+    by_decade = ({int(k): float(v) for k, v in raw_mbd.items()}
+                 if isinstance(raw_mbd, dict) and raw_mbd else None)
+    regime = ckpt.get("crop_regime") if isinstance(ckpt.get("crop_regime"), str) else None
+    if regime is not None and regime not in _CROP_REGIMES:
+        warnings.warn(f"[age] unknown crop_regime {regime!r}; not stored")
+        regime = None
+    return mae, by_decade, regime
+
+
 def _preprocess(img_rgb: np.ndarray, size: int) -> torch.Tensor:
     """RGB uint8 HxWx3 -> (1,3,size,size) ImageNet-normalised float tensor."""
     x = cv2.resize(img_rgb, (size, size), interpolation=cv2.INTER_LINEAR).astype(np.float32) / 255.0
@@ -305,20 +324,23 @@ class SkinAnalyzer:
                     size = 1024
                 # report the MAE belonging to the checkpoint that actually loaded
                 if key == "age":
-                    if isinstance(ckpt, dict) and isinstance(ckpt.get("mae"), (int, float)):
-                        self.age_mae_years = round(float(ckpt["mae"]), 2)
+                    age_mae, age_mbd, age_regime = _read_age_meta(ckpt)
+                    if age_mae is not None:
+                        self.age_mae_years = age_mae
                     else:
                         self.age_mae_years = 4.40 if "vitb16" in path.name.lower() else 4.23
-                    mbd = ckpt.get("mae_by_decade") if isinstance(ckpt, dict) else None
-                    if isinstance(mbd, dict) and mbd:
-                        self.age_mae_by_decade = {int(k): float(v) for k, v in mbd.items()}
-                # a checkpoint that names its training crop is served that crop
-                regime = ckpt.get("crop_regime") if isinstance(ckpt, dict) else None
-                if isinstance(regime, str) and regime in _CROP_REGIMES:
-                    self.crop_regime[key] = regime
-                elif isinstance(regime, str):
-                    warnings.warn(f"[{key}] unknown crop_regime {regime!r} in {path.name}; "
-                                  f"serving the default crop")
+                    if age_mbd is not None:
+                        self.age_mae_by_decade = age_mbd
+                    if age_regime is not None:
+                        self.crop_regime[key] = age_regime
+                else:
+                    # a checkpoint that names its training crop is served that crop
+                    regime = ckpt.get("crop_regime") if isinstance(ckpt, dict) else None
+                    if isinstance(regime, str) and regime in _CROP_REGIMES:
+                        self.crop_regime[key] = regime
+                    elif isinstance(regime, str):
+                        warnings.warn(f"[{key}] unknown crop_regime {regime!r} in {path.name}; "
+                                      f"serving the default crop")
                 sd = _state_dict(ckpt)
                 model.load_state_dict(sd, strict=True)
                 model.to(self.device).eval()

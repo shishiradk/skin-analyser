@@ -222,12 +222,20 @@ because that scale does start at `none`. When `low_confidence` is true, soften t
   "value": 46, "unit": "years",
   "uncertainty": 6,
   "uncertainty_basis": "validation MAE for the 40-49 age band …",
-  "global_mae_years": 4.23 }
+  "global_mae_years": 4.15,
+  "crop_regime": "serve" }
 ```
 
 Display as **"46 ± 6"** or "around 46", never a bare number — the model is honest about its
 error and the UI should be too. `uncertainty` changes with the predicted age (≈3 at 25, ≈6 at
-45, ≈9 at 90).
+45, ≈9 at 90). Two fields to know:
+
+- `crop_regime` — the crop geometry this checkpoint was trained and is served under
+  (`serve`, `sq1.0`, …). It is carried **by the checkpoint itself**, not the server; a v3b
+  trained on a different crop changes only this value.
+- `uncertainty` is read from the **loaded checkpoint's own per-decade table** (`mae_by_decade`
+  in the `.pt`), falling back to the v2 module table only when the checkpoint predates it.
+  `global_mae_years` is the overall MAE of whichever checkpoint actually loaded.
 
 **`type: "region"`** — `t_zone`
 

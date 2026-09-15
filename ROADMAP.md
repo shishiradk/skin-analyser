@@ -987,8 +987,7 @@ conclusive, and report the small n.
 5. **FREEZE the set. The moment you inspect per-image errors and change anything, it is a dev set.
    Say so.** The portfolio value evaporates if that boundary is crossed quietly.
 
-**Effort.** ~1 day for a ~100-line local labelling page (crib from the existing `app.py` Streamlit and
-`serve/ui.html`), **~2–3 weeks calendar** to collect photos, ~2 h annotation. **0 T4-hours. 0 MB — the
+**Effort.** ~1 day for a ~100-line local labelling page (crib from `serve/ui.html`), **~2–3 weeks calendar** to collect photos, ~2 h annotation. **0 T4-hours. 0 MB — the
 test set never ships.**
 
 **Honesty caveats.** n=120–150 gives ±~7 pp; it can distinguish "works" from "doesn't" but **cannot

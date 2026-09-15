@@ -23,7 +23,7 @@ curl -F "file=@face.jpg" https://shishir11-skin-analyser-api.hf.space/analyze
 | 1 | **Acne severity** | DINOv2 ViT-B/14 + MLP | grade 0–3 | **83.5%** exact · **100%** within-1 grade |
 | 2 | **Oily regions** | U-Net++ / EfficientNet-B4 | 3-class pixel mask | **mIoU 0.932** |
 | 3 | **Skin type** | DINOv2 ViT-B/14 + MLP | oily / dry / normal | **90.95%** accuracy |
-| 4 | **Age** | VOLO-d1 + MiVOLO init, ordinal (soft-label) | age in years | **MAE 4.23 y** |
+| 4 | **Age** | VOLO-d1, ordinal (soft-label), trained on the serving crop | age in years | **MAE 4.15 y** under serving conditions (v3) |
 | 5 | **Wrinkles** | U-Net++ / EfficientNet-B4 **segmentation** @1024px | pixel mask → severity 0–3 | **Dice 0.632** on human-annotated masks · 95.5% within-1 severity |
 
 Every model was fine-tuned from a strong pretrained backbone on free Kaggle T4 GPUs.
@@ -79,7 +79,6 @@ skin-analyser/
 ├── README.md                 ← you are here
 ├── GUIDE.md                  ← train → serve → deploy, step by step (incl. HF Spaces)
 ├── requirements.txt          ← runtime deps (inference + API + deploy)
-├── app.py                    ← optional local Streamlit demo
 │
 ├── serve/                    ← inference + serving (the deployed product)
 │   ├── analyzer.py           ← 5 model architectures + SkinAnalyzer orchestrator
@@ -115,12 +114,6 @@ pip install -r requirements.txt
 python serve/fetch_checkpoints.py          # download the 5 weights from Kaggle into checkpoints/
 uvicorn serve.api:app --host 0.0.0.0 --port 8000
 # → POST http://localhost:8000/analyze
-```
-
-### C. Local Streamlit demo (drag-and-drop UI)
-```bash
-streamlit run app.py
-```
 
 > First call after the free Space has been idle is a ~1-min cold start (models reload). After that, ~4 s/image on CPU.
 

@@ -1,7 +1,7 @@
 # =====================================================
 # Skin Analyser — runtime dependencies
 # Covers: serve/analyzer.py (inference), serve/api.py (FastAPI),
-#         app.py (Streamlit demo), and serve/deploy_hf.py (deploy).
+#         and serve/deploy_hf.py (deploy).
 #
 # Install:  pip install -r requirements.txt
 #
@@ -28,9 +28,6 @@ numpy>=1.24.0
 fastapi>=0.110.0
 uvicorn[standard]>=0.27.0
 python-multipart>=0.0.9
-
-# Local Streamlit demo (app.py)
-streamlit>=1.31.0
 
 # Deploy to / fetch weights from Hugging Face & Kaggle
 huggingface_hub>=0.23.0

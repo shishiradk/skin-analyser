@@ -4,7 +4,7 @@ Each task is self-contained: why it exists, exactly what to change, how to prove
 Work them in order within a priority band. Do not start a task whose **Blocked on** line names
 something a human has not done yet — do the agent-side half and stop.
 
-Last reconciled: 2026-09-14, after commit `818f48e`.
+Last reconciled: 2026-09-15. T1, T4, T5, T6, T9 done by OpenCode (reviewed, corrected, committed).
 
 ---
 
@@ -39,7 +39,6 @@ python -m uvicorn serve.api:app --port 8001         # real stack, needs checkpoi
 |---|---|---|
 | H1 | **Redeploy the Space**: `python -c "from huggingface_hub import login; login()"` then `python serve/deploy_hf.py` | The Space still serves **v2 age on the bad crop** (MAE 4.97 in production). Everything since `dcaf1c7` (auth, queue, delete, v3) is local only |
 | H2 | Space → Settings → Secrets → `API_KEYS` (before H1) | Or the redeploy goes up open |
-| H3 | Run **v3b** on Kaggle with T4: https://www.kaggle.com/code/shishiradhikari11/age-estimation-v3-serving-crop | Trains age on the measured-best crop (`sq1.0`). Feeds T4 |
 | H4 | Run whatever T2 / T3 push, with T4 | Fairness re-audit and the other models' crop audits |
 | H5 | UptimeRobot on `/health`, 5-min, keyword `"status":"ok"` | Store reviewer's first tap must not hit a sleeping Space |
 | H6 | Put ~10 real face photos in `eval/images/` (gitignored) | Unblocks T8. Two visibly wrinkled, three young-and-clear |
@@ -48,7 +47,7 @@ python -m uvicorn serve.api:app --port 8001         # real stack, needs checkpoi
 
 ## P0 — before demo day
 
-### T1 · Tests for the crop-regime path  `[agent · no blockers]`
+### ~~T1 · Tests for the crop-regime path~~  `DONE 2026-09-15`
 
 **Why.** Commit `867a06b` made the crop per-model and checkpoint-driven — the single biggest
 accuracy fix in the project (+0.82 y). `tests/test_api.py` has zero coverage of it. A regression
@@ -143,7 +142,7 @@ re-saves — the analyzer already honours it; **no analyzer change**). fp16 it, 
 **Done when.** Notebook pushed; decision per model recorded in `reports/serving-crop-audit/`;
 any winning regime stamped into its checkpoint and reflected in `/v2/metrics` `models.*.limits`.
 
-### T4 · Swap in v3b if it wins  `[agent · blocked on H3]`
+### ~~T4 · Swap in v3b if it wins~~  `DONE 2026-09-15`
 
 **Do.** `kaggle kernels output shishiradhikari11/age-estimation-v3-serving-crop -p <tmp>`.
 Read `age_v3_report.json`: if `crop_regime == "sq1.0"` and `mae < 4.146`, copy
@@ -153,14 +152,15 @@ Read `age_v3_report.json`: if `crop_regime == "sq1.0"` and `mae < 4.146`, copy
 If it does **not** beat 4.146, record that in `reports/age-v3/README.md` and do nothing else —
 a worse model does not ship because it was more recent.
 
-**Done when.** `curl localhost:8001/health` shows the new file loaded; `/v2/metrics` age card
-states the sq1.0 number; tests green.
+**Outcome.** v3b ran: 4.188 vs v3's 4.146, paired CI [−0.04, +0.12] — indistinguishable. Not
+deployed per the rule. The finding: crop *mismatch* was the whole 0.63 y, crop *size* is not.
+`reports/age-v3/README.md`. (OpenCode's first write-up had the reason backwards; corrected.)
 
 ---
 
 ## P1 — before store submission
 
-### T5 · Docs drift  `[agent · no blockers]`
+### ~~T5 · Docs drift~~  `DONE 2026-09-15`
 
 - `docs/04-age-estimation.md`: add a **v3** section — why (nb-09 finding, with the table:
   serve 4.945 / full 4.941 / sq1.0 4.315 / aligned 4.275), what changed (serving-pipeline crops,
@@ -174,7 +174,7 @@ states the sq1.0 number; tests green.
 **Done when.** `grep -c v3 docs/04-age-estimation.md` > 0; no doc names `age_vitb16` or
 `wrinkle_best` as current.
 
-### T6 · Delete `app.py` and its dependency  `[agent · no blockers]`
+### ~~T6 · Delete `app.py` and its dependency~~  `DONE 2026-09-15`
 
 **Why.** Root-level Streamlit demo from June. It lists `age_vitb16_final.pt`,
 `wrinkle_efficientv2l_final.pt`, `wrinkle_best.pt` — three retired checkpoints — and duplicates
@@ -214,7 +214,7 @@ it means no photo had wrinkle signal, and that is a data request back to the hum
 **Done when.** `reports/invariants.json` + findings note committed; a one-line verdict at the
 top ("N of M images passed every invariant").
 
-### T9 · Show the crop on the test page  `[agent · no blockers · small]`
+### ~~T9 · Show the crop on the test page~~  `DONE 2026-09-15`
 
 `serve/ui.html` age card: print `m.crop_regime` next to "±N yrs" as a tiny mono tag, and the
 `_crop_regime` map in the footer where "5 of 5 models loaded" is. Zero logic change. Verify
@@ -268,4 +268,5 @@ dataset refs in `GUIDE.md §1`.
 
 `eval/invariants.py` harness · queue with position/ETA · API keys, rate limit, delete/export,
 retention · store-readiness docs · GitHub CI + keep-alive · age v3 serving-crop fix ·
-"mild acne" display fix · fp16 metadata-loss fix · sharpness hint fix · `queue.py` rename.
+"mild acne" display fix · fp16 metadata-loss fix · sharpness hint fix · `queue.py` rename ·
+crop-regime tests (55) · v3b evaluated · docs/04 v3 section · app.py removed · crop tag on test page.

@@ -4,6 +4,10 @@
 > **Produces:** `age_volo_mivolo_final.pt` → served as the **`age`** model.
 > **Result:** **MAE 4.23 years** (RMSE 6.20, within-5y 69.5%) with **25.9 M params**.
 > **Supersedes:** v1 ViT-B/16 ([`notebooks/04-age-estimation-vit-ordinal.ipynb`](../notebooks/04-age-estimation-vit-ordinal.ipynb)) — MAE 4.40y, 86 M params, retired.
+>
+> **SUPERSEDED by v3** (`age_volo_v3_final.pt`, MAE 4.15y under serving conditions) — see
+> [§6 — v3: train on the crop we serve](#6--v3--train-on-the-crop-we-serve-deployed). v2 is kept
+> below as the historical record; it remains loadable as a fallback.
 
 The most technically interesting notebook twice over: how you *frame* "predict a number"
 matters a lot, and the v2 backbone swap produced the best debugging story in the project.
@@ -206,3 +210,113 @@ augmentation.
   pretraining domain outweighed parameter count here.
 - *How would you get MAE < 3?* → try the stem-key mapping (untested — the shapes may not
   match), add APPA-REAL, keep the YuNet face-crop at inference, and add TTA.
+
+---
+
+## 6. v3 — train on the crop we serve (deployed)
+
+> **File:** [`notebooks/04-age-estimation-v3-serving-crop.ipynb`](../notebooks/04-age-estimation-v3-serving-crop.ipynb)
+> **Produces:** `age_volo_v3_final.pt` — the **deployed** age checkpoint (first in `_SPEC["age"]`).
+> **Result:** **MAE 4.15 years UNDER SERVING CONDITIONS** (same YuNet-cropped held-out faces;
+> RMSE 6.09, within-5y 70.1%) — down from 4.97 for v2 served the same crops.
+
+### 6a. Why — nb-09 measured the serving crop, and it was costing +0.67 y
+
+`notebooks/09-age-serving-crop-audit.ipynb` re-scored 3,402 held-out UTKFace faces (the exact
+split nb-08 audited) from the *loose* source photos (`sebastiendelprat/utk-head-data-set`),
+through **YuNet**, under ten crop regimes, into the *unchanged deployed v2 checkpoint*. Paired
+per face, gate = reproducing the published 4.2300 ± 0.02 on the original aligned crops first.
+Pre-registered decision rule: adopt a regime only if MAE beats `serve` by ≥ 0.20 y **and** the
+paired bootstrap 95 % CI excludes 0.
+
+| crop regime | MAE | vs training-style aligned baseline (`4.275`) | border-clipped crops |
+|---|---|---|---|
+| **`aligned`** (training-style, np baseline) | **4.275** | — | — |
+| `sq1.0` *(adopted)* | **4.315** | +0.04 (CI includes 0) | 29 / 3,402 |
+| `box` | 4.423 | +0.15 | 15 |
+| `full` (no detection) | 4.941 | +0.67 | 0 |
+| **`serve`** (historical default) | **4.945** | +0.67 | **2,562 / 3,402** |
+
+The headline finding: `serve` — the crop production had fed the age model for months — scored
+**the same as feeding the whole image with no face detection at all** (4.945 vs 4.941). The
+1.5× × 1.65× expansion runs off the frame on 75 % of photos, and the face ends up at ~40 % of
+the 224 px input; the model trained on tight aligned crops never saw that. `sq1.0` (square,
+side = `max(w,h)`, box-centred) beats `serve` by **0.63 y** with a paired CI of
+[+0.52, +0.75] excluding 0 → adopted (criteria met: ≥ 0.20 y and CI excludes 0).
+
+### 6b. What changed — three things, nothing else (so the gain is attributable)
+
+1. **Serving-pipeline crops.** UTKFace re-cut with room around the head → YuNet → `CROP_REGIME`
+   → 224 px. Same detector, same geometry, same resize as `serve/analyzer.py`.
+2. **+ APPA-REAL** (`abhikjha/appa-real-face-cropped`, 7,591 faces, document-verified real ages,
+   a different age distribution). Already tight crops, used as-is.
+3. **Init from the deployed v2 weights** (fallback: the MiVOLO transplant, as v2 did).
+
+Validation is unchanged: the same 3,556 held-out UTKFace faces nb-08 audited, selected by
+filename, now cropped the serving way — so v3's number is the first **serving-condition MAE**
+this project has had, paired face-for-face. Gate: v2 re-scored on the new val crops must land
+within 0.5 y of nb-09's `serve` regime MAE (it is the same computation) or the run aborts.
+
+### 6c. Result — paired against v2 on the very crops v2 was served
+
+| | MAE under serving crops (paired, n=3,402) |
+|---|---|
+| v2 (`age_volo_mivolo_final.pt`) | **4.967** |
+| **v3 (`age_volo_v3_final.pt`)** | **4.146** |
+| gain | **−0.82 y** |
+
+MAE by true-age decade (the table the checkpoint carries; `schema._age_uncertainty` uses it
+per prediction instead of the global number):
+
+| decade | 0s | 10s | 20s | 30s | 40s | 50s | 60s | 70s | 80s | 90s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| MAE | 1.81 | 3.09 | 2.81 | 4.64 | 6.20 | 5.64 | 6.08 | 6.99 | 6.97 | 8.66 |
+| signed (reads too young →) | +1.26 | +1.23 | +1.25 | −1.10 | −2.00 | −1.74 | −3.00 | −4.20 | −5.42 | −8.21 |
+
+Error is not uniform: the model regresses to the mean — young faces read older, old faces read
+much younger — so the per-decade table rides inside the checkpoint and the API's
+`uncertainty` field quotes the band for the *predicted* decade.
+
+### 6d. The checkpoint carries its own crop (the "crop regime" design)
+
+A checkpoint may record `crop_regime` alongside its weights:
+
+```json
+{
+  "model_state": { … },
+  "mae": 4.146,
+  "mae_by_decade": { "20": 2.81, "40": 6.20, … },
+  "crop_regime": "serve"
+}
+```
+
+`serve/analyzer.py::_load_all` reads those sidecar fields and `_crop_for` feeds each model the
+regime its own checkpoint declares; anything without one falls back to `serve`. This is the
+load-bearing part of the fix: nb-09 showed a wrong crop cost **+0.67 y** — worse than having
+no face detection — so the geometry is now data stored **with** the weights, auditable in the
+`.pt`, never hard-coded in Python. Deployed serving state is `crop_regime: "serve"` for v3
+(the same serve geometry, now matched at training time).
+
+### 6d. v3b — the same recipe on `sq1.0`, and what it settled
+
+nb-09's winner was `sq1.0`, so the recipe was rerun with `CROP_REGIME = 'sq1.0'` (kernel
+version 3; output `age_volo_v3_sq1.0_final.pt`). Paired on the identical 3,402 faces:
+
+| | crop | MAE | v2 on the same crops |
+|---|---|---|---|
+| v3 (deployed) | `serve` | **4.146** | 4.967 |
+| v3b | `sq1.0` | 4.188 | 4.320 |
+
+`sq1.0 − serve = +0.042 y`, bootstrap 95% CI **[−0.037, +0.122]**, sq1.0 better on 49.3% of
+faces. **Indistinguishable.** So the 0.63 y nb-09 measured was entirely *train/serve mismatch*,
+not crop quality: once the model is trained on whatever crop it is served, the crop stops
+mattering. v3b was not deployed (pre-registered rule: it had to *beat* 4.146). Full note and
+one untested robustness argument for `sq1.0` on real selfies: `reports/age-v3/README.md`.
+
+### 6e. Residual limitations
+
+- MAE still rises to ~6–9 y past 40 and the regresses-to-the-mean bias persists (signed errors
+  above) — the crop fix cannot recover what the data does not contain.
+- The v2 racial fairness audit is **not yet re-run for v3**; the data and crop both changed, so
+  the demographic gap may have moved. See `MODEL_CARD["age"]["fairness"]`, which says so, and
+  `notebooks/08b-age-fairness-audit-v3.ipynb` when it lands.

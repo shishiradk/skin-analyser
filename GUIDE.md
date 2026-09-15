@@ -41,10 +41,12 @@ This downloads into `checkpoints/`:
 | `classifier_dinov2_final.pt` | skin type | 347 MB |
 | `acne_severity_dinov2_final.pt` | acne severity | 347 MB |
 | `seg_unetpp_final.pt` | oily segmentation | 84 MB |
-| `age_vitb16_final.pt` | age | 344 MB |
-| `wrinkle_best.pt` | wrinkle | 474 MB |
+| `age_volo_v3_final.pt` | age (serving-crop trained) | 104 MB |
+| `age_volo_mivolo_final.pt` | age v2 (fallback) | 104 MB |
+| `wrinkle_seg_1024_final.pt` | wrinkle | 84 MB |
 
-(`serve/analyzer.py` finds these by name, with fallbacks, anywhere under `checkpoints/`.)
+(v3b, trained on `sq1.0`, tied v3 within noise and was not deployed — `reports/age-v3/README.md`.)
+`serve/analyzer.py` finds these by name, with fallbacks, anywhere under `checkpoints/`.)
 
 ---
 
@@ -62,11 +64,6 @@ Quick smoke test without the server:
 python -m serve.smoke_test path/to/face.jpg
 ```
 
-Optional drag-and-drop UI:
-```bash
-streamlit run app.py
-```
-
 ---
 
 ## 3. (Re)train a model on Kaggle
@@ -79,7 +76,7 @@ version** — everything was done on Kaggle.
 | `01-acne-severity-classification-dinov2.ipynb` | `shreyash1110/acne04-yolov8` | `acne_severity_dinov2_final.pt` |
 | `02-oily-region-segmentation.ipynb` | `ipythonx/celebamaskhq` | `seg_unetpp_final.pt` |
 | `03-skin-type-classification-dinov2.ipynb` | `shakyadissanayake/oily-dry-and-normal-skin-types-dataset` | `classifier_dinov2_final.pt` |
-| `04-age-estimation-vit-ordinal.ipynb` | `jangedoo/utkface-new` | `age_vitb16_final.pt` |
+| `04-age-estimation-v3-serving-crop.ipynb` | `sebastiendelprat/utk-head-data-set` + `abhikjha/appa-real-face-cropped` | `age_volo_v3_final.pt` |
 | `05-wrinkle-severity-efficientnetv2l.ipynb` | `xhlulu/flickrfaceshq-dataset-nvidia-resized-256px` | `wrinkle_efficientv2l_final.pt` |
 
 **Kaggle settings for every notebook:** Accelerator = **GPU T4 ×2**, Internet = **ON**

@@ -172,6 +172,9 @@ header{display:flex;align-items:center;gap:11px;margin-bottom:6px}
 .chip{display:inline-flex;align-items:center;height:21px;padding:0 8px;border-radius:99px;
   font-size:10.5px;font-weight:700;letter-spacing:.045em;text-transform:uppercase;
   background:var(--warn-soft);color:var(--warn)}
+.tag{display:inline-flex;align-items:center;height:19px;padding:0 7px;border-radius:6px;
+  font-size:10px;font-weight:600;letter-spacing:.03em;font-family:var(--mono);
+  background:var(--surface-3);color:var(--text-3)}
 .headline{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:3px}
 .headline .big{font-size:26px;font-weight:660;letter-spacing:-.025em;text-transform:capitalize}
 .headline .unit{font-size:14px;color:var(--text-2);font-weight:550}
@@ -774,9 +777,11 @@ footer b{color:var(--text-2)}
 
     $("latency").textContent = Math.round(ms) + " ms round trip";
     var total = loaded.length + missing.length;
-    $("loadinfo").textContent = total
-      ? loaded.length + " of " + total + " models loaded"
-      : "model set unknown";
+    var crops = (d._crop_regime && typeof d._crop_regime === "object")
+      ? Object.keys(d._crop_regime).map(function (k) { return k + "=" + d._crop_regime[k]; }).join(" ")
+      : "";
+    $("loadinfo").textContent = (total ? loaded.length + " of " + total + " models loaded" : "model set unknown") +
+      (crops ? " · crops: " + crops : "");
 
     show($("results"), true);
     $("results").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -858,6 +863,7 @@ footer b{color:var(--text-2)}
       '<div class="headline"><span class="big mono">' + (isFinite(a) ? num(a, 0) : "—") + '</span>' +
       '<span class="unit">yrs</span>' +
       (isFinite(e) ? '<span class="unit mono">&plusmn;' + num(e, 0) + ' yrs (model MAE)</span>' : '') +
+      (m.crop_regime ? '<span class="tag">crop ' + esc(m.crop_regime) + '</span>' : '') +
       '</div>' +
       (lo !== null ? '<div class="kv"><span class="k">Typical error band</span><span class="v">' +
         lo + '–' + hi + ' yrs</span></div>' : '') +
