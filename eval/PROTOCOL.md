@@ -175,3 +175,33 @@ test set to the same standard.
 3. **Hand-draw 20 T-zone masks.** Objective, one afternoon, gives a real Dice number.
 4. **Pairwise-rank wrinkles** with 3 raters, measure their agreement first.
 5. Acne and skin type last — they are the weakest ground truth and the least worth the effort.
+
+---
+
+## 9. The label file, and the one command that scores it
+
+`eval/labels.csv` — one row per photo in `eval/images/`. Commit this file (it holds no pixels
+and no names); never commit the photos.
+
+| column | required | values | notes |
+|---|---|---|---|
+| `file` | yes | filename in `eval/images/` | |
+| `birth_year` | yes | `1998` | the one exact label; ask, do not guess |
+| `photo_year` | no | `2026` | defaults to the current year |
+| `fitzpatrick` | no | `1`–`6` | **self-reported**, the standard scale; not race |
+| `lighting` | no | `indoor` / `window` / `outdoor` / `low` | for slicing failures |
+| `wrinkle_rank` | no | any number, higher = more wrinkled | from the pairwise ranking (§2), e.g. Bradley–Terry score |
+| `acne_present` | no | `0` / `1` | "visible breakouts, yes or no" — the negatives are what catch false positives |
+| `skin_type` | no | `oily` / `dry` / `normal` | self-report, what every brand quiz uses |
+| `subject` | no | any pseudonym | so bursts of one person can be grouped; never a real name |
+
+```
+python -m eval.score_labelled --images eval/images --labels eval/labels.csv --local
+python -m eval.score_labelled --images eval/images --labels eval/labels.csv --api https://…
+```
+
+It prints PASS/FAIL against the §5 thresholds (which live in the script as constants, so they
+cannot drift from this document silently) and writes `reports/real_world_eval.json`. It runs
+with only `file` + `birth_year` filled in; every optional column adds a section. **§0 applies**:
+the under-25 wrinkle false-positive line must fire on a set that contains under-25s, or the
+scorer is telling you nothing about the model.

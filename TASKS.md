@@ -4,7 +4,7 @@ Each task is self-contained: why it exists, exactly what to change, how to prove
 Work them in order within a priority band. Do not start a task whose **Blocked on** line names
 something a human has not done yet — do the agent-side half and stop.
 
-Last reconciled: 2026-09-15. T1, T4, T5, T6, T9 done by OpenCode (reviewed, corrected, committed); T2 done.
+Last reconciled: 2026-09-15. T1, T4, T5, T6, T9 done by OpenCode (reviewed, corrected, committed); T2, T7 done; T3 agent half done.
 
 ---
 
@@ -194,7 +194,7 @@ mentions it; grep `GUIDE.md`/`README.md` for `streamlit`/`app.py` and remove tho
 
 **Done when.** `grep -rn "streamlit\|app\.py" --include=*.md --include=*.txt .` returns nothing.
 
-### T7 · Scorer for the real-world labelled set  `[agent · data blocked on humans]`
+### ~~T7 · Scorer for the real-world labelled set~~  `DONE 2026-09-15 · data blocked on H6`
 
 **Why.** `eval/PROTOCOL.md` defines how to collect 60 selfies with birth years; nothing scores
 them yet. Build the tool now so the day the CSV exists the number is one command away.
@@ -208,8 +208,10 @@ category-vs-`acne_present` confusion; face-detect rate; quality-gate pass rate. 
 thresholds from PROTOCOL §5 in a constant block; print PASS/FAIL per line. Reuse
 `eval/invariants.py`'s `LocalBackend`/`ApiBackend`.
 
-**Done when.** Runs end-to-end on a synthetic 3-row CSV + 3 generated images with `--local`
-(no faces → whole-image fallback is fine for the plumbing) and produces the JSON.
+**Outcome.** `eval/score_labelled.py` + PROTOCOL §9 (CSV schema). Ran end-to-end on a synthetic set
+with `--local` (real models); every line NOT RUN with a reason, verdict refuses to self-validate.
+`tests/test_score_labelled.py` (6 tests, stub backend) plants a young face graded 'severe' and
+asserts the known-bug line FAILs the run - PROTOCOL §0 is now enforced by CI. Waiting on H6 for photos.
 
 ### T8 · Run the falsification harness on real faces  `[agent · blocked on H6]`
 
@@ -279,4 +281,5 @@ dataset refs in `GUIDE.md §1`.
 retention · store-readiness docs · GitHub CI + keep-alive · age v3 serving-crop fix ·
 "mild acne" display fix · fp16 metadata-loss fix · sharpness hint fix · `queue.py` rename ·
 crop-regime tests (55) · v3b evaluated · docs/04 v3 section · app.py removed · crop tag on test page ·
-fairness audit ported to eval/fairness_audit.py and run on v3.
+fairness audit ported to eval/fairness_audit.py and run on v3 · nb10 written + pushed · stamp_crop_regime.py ·
+eval/score_labelled.py with its own tests.
