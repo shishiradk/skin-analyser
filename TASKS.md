@@ -39,7 +39,7 @@ python -m uvicorn serve.api:app --port 8001         # real stack, needs checkpoi
 |---|---|---|
 | H1 | **Redeploy the Space**: `python -c "from huggingface_hub import login; login()"` then `python serve/deploy_hf.py` | The Space still serves **v2 age on the bad crop** (MAE 4.97 in production). Everything since `dcaf1c7` (auth, queue, delete, v3) is local only |
 | H2 | Space → Settings → Secrets → `API_KEYS` (before H1) | Or the redeploy goes up open |
-| H4 | Run what T3 pushes, with T4 | The other models' crop audits |
+| H4 | Run https://www.kaggle.com/code/shishiradhikari11/serving-crop-audit-all with T4 (~15 min) | The other models' crop audits; feeds the second half of T3 |
 | H5 | UptimeRobot on `/health`, 5-min, keyword `"status":"ok"` | Store reviewer's first tap must not hit a sleeping Space |
 | H6 | Put ~10 real face photos in `eval/images/` (gitignored) | Unblocks T8. Two visibly wrinkled, three young-and-clear |
 
@@ -105,7 +105,7 @@ serving-crop predictions. v3 improved every group EXCEPT Black faces (4.72 -> 4.
 -0.72 -> -1.54); race gap 1.53 y persists; gender gap narrowed to 0.30 and straddles zero. Card
 updated; `reports/age_fairness_audit_v3.json`. Re-run for any future checkpoint in seconds.
 
-### T3 · Crop audit for the other four models  `[agent writes · H4 runs]`
+### T3 · Crop audit for the other four models  `[agent half DONE 2026-09-15 · H4 runs]`
 
 **Why.** nb-09 proved the age model was served a crop that scored **the same as no face
 detection at all**. The other four models were validated on *their* datasets' crops and are
@@ -142,8 +142,14 @@ as `serving-crop-audit-all` with the four kernel outputs + datasets attached. St
 (write a tiny script `serve/stamp_crop_regime.py <ckpt> <regime>` that adds the key and
 re-saves — the analyzer already honours it; **no analyzer change**). fp16 it, redeploy (H1).
 
-**Done when.** Notebook pushed; decision per model recorded in `reports/serving-crop-audit/`;
-any winning regime stamped into its checkpoint and reflected in `/v2/metrics` `models.*.limits`.
+**Status.** `notebooks/10-serving-crop-audit-all.ipynb` written (wrinkle, acne, skin_type; oily_seg
+excluded with reason), helpers smoke-tested locally against the analyzer's geometry, pushed as
+`shishiradhikari11/serving-crop-audit-all` with all three datasets attached. `serve/stamp_crop_regime.py`
+built and tested. **Waiting on H4** (T4 run). Then: read `serving_crop_audit.json`, stamp any ADOPT,
+fp16, commit `reports/serving-crop-audit/`, update the model cards' `limits`.
+
+**Done when.** Decision per model recorded in `reports/serving-crop-audit/`; any winning regime
+stamped into its checkpoint and reflected in `/v2/metrics` `models.*.limits`.
 
 ### ~~T4 · Swap in v3b if it wins~~  `DONE 2026-09-15`
 
