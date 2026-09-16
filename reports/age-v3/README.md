@@ -31,10 +31,32 @@ Per decade the two crops trade places (sq1.0 −0.35 to −0.67 y on 60+, +0.29 
 tight crops favour old faces where skin texture carries the signal, loose crops favour young
 faces where hairline and context do. Suggestive at n=31–117 per old decade; not actionable.
 
-## Decision (TASKS.md T4)
+## Decision (TASKS.md T4), and what replaced it
 
-Keep the deployed **v3 / `serve`**. The pre-registered rule was "adopt v3b only if it beats
-4.146"; it did not. Equal-within-noise is not a reason to redeploy.
+v3b did not beat v3 (the pre-registered rule for a *swap*), so it did not replace it. But two
+equal models trained on different views of every face are exactly the case where averaging
+helps, and the paired predictions were on disk:
+
+```
+v3 alone        4.146
+v3b alone       4.188
+mean of both    4.071    gain vs v3 +0.075 y    paired 95% CI [+0.034, +0.116]
+```
+
+| slice | v3 | ensemble | Δ |
+|---|---|---|---|
+| Black faces | 4.770 | 4.590 | **+0.18** — the largest group gain |
+| 70s / 80s | 6.99 / 6.97 | 6.49 / 6.46 | +0.50 each |
+| 20s | 2.81 | 2.89 | −0.08 |
+| Indian / Others | 4.14 / 3.24 | 4.18 / 3.24 | ~0 |
+
+**Deployed as an ensemble**: `age_volo_v3_final.pt` (`serve` crop) + `age_volo_v3_sq1.0_final.pt`
+(`sq1.0` crop), served as the mean of the two expected ages. Cost: one extra 224 px forward pass
+(~0.11 s on an idle machine, ~2 % of a scan) and 52 MB fp16. The pair's MAE, per-decade table
+and gain CI are stamped **in the v3b checkpoint** (`ensemble_*` keys) and are used only when the
+primary that loaded is the partner they were measured with; otherwise v3b is refused and v3
+serves alone. Caveat stated in the model card: the combination was chosen after seeing both val
+results, so the true gain is likely a little under 0.075.
 
 ## One untested argument for sq1.0
 

@@ -268,3 +268,93 @@ class TestAgeUncertainty:
     def test_zero_age(self):
         result = _age_uncertainty(0, {0: 1.82}, 4.0)
         assert result["uncertainty"] == 2
+
+
+# --------------------------------------------------------------------------- age ensemble
+from serve.analyzer import _read_ensemble_meta, SkinAnalyzer  # noqa: E402
+import torch  # noqa: E402
+import torch.nn as nn  # noqa: E402
+
+
+def _ens_ckpt(**over):
+    ck = {"model_state": {}, "crop_regime": "sq1.0", "mae": 4.188,
+          "ensemble_with": "age_volo_v3_final.pt", "ensemble_mae": 4.0713,
+          "ensemble_mae_by_decade": {"20": 2.89, "30": 4.47}, "ensemble_gain_vs_v3": 0.0749,
+          "ensemble_gain_ci95": [0.0336, 0.116], "ensemble_method": "mean of the two expected ages"}
+    ck.update(over)
+    return ck
+
+
+class TestReadEnsembleMeta:
+    def test_reads_when_partner_matches(self):
+        m = _read_ensemble_meta(_ens_ckpt(), "age_volo_v3_final.pt")
+        assert m["mae"] == 4.07 and m["with"] == "age_volo_v3_final.pt"
+        assert m["mae_by_decade"] == {20: 2.89, 30: 4.47}          # keys coerced to int
+        assert m["gain_ci95"] == [0.0336, 0.116]
+
+    def test_none_when_partner_differs(self):
+        # the pair's MAE is a property of the PAIR; a different primary has no honest number
+        assert _read_ensemble_meta(_ens_ckpt(), "age_volo_mivolo_final.pt") is None
+
+    def test_none_when_no_primary_or_no_mae(self):
+        assert _read_ensemble_meta(_ens_ckpt(), None) is None
+        assert _read_ensemble_meta(_ens_ckpt(ensemble_mae=None), "age_volo_v3_final.pt") is None
+        assert _read_ensemble_meta({"model_state": {}}, "age_volo_v3_final.pt") is None
+        assert _read_ensemble_meta("not a dict", "age_volo_v3_final.pt") is None
+
+
+class _FixedLogits(nn.Module):
+    """Puts all probability mass on one age bin, so the expected age is exactly that bin."""
+    def __init__(self, age: int, bins: int = 101):
+        super().__init__()
+        self.age, self.bins = age, bins
+    def forward(self, x):
+        out = torch.full((x.shape[0], self.bins), -30.0)
+        out[:, self.age] = 30.0
+        return out
+
+
+def _bare_analyzer(**attrs) -> SkinAnalyzer:
+    a = SkinAnalyzer.__new__(SkinAnalyzer)
+    a.device = torch.device("cpu"); a.models = {}; a.sizes = {}; a.crop_regime = {}
+    a.age_mae_years = 4.15; a.age_mae_by_decade = {20: 2.81}; a.age_ensemble = None
+    for k, v in attrs.items():
+        setattr(a, k, v)
+    return a
+
+
+IMG = np.full((64, 64, 3), 128, np.uint8)
+
+
+class TestEstimateAge:
+    def test_single_member_reports_its_own_mae(self):
+        a = _bare_analyzer(models={"age": _FixedLogits(30)}, sizes={"age": 224}, crop_regime={"age": "serve"})
+        r = a._estimate_age({"age": IMG})
+        assert r["predicted_age"] == 30.0 and r["mae_years"] == 4.15 and r["crop_regime"] == "serve"
+        assert "ensemble" not in r and r["mae_by_decade"] == {20: 2.81}
+
+    def test_two_members_average_and_use_pair_mae(self):
+        a = _bare_analyzer(models={"age": _FixedLogits(30), "age_alt": _FixedLogits(36)},
+                           sizes={"age": 224, "age_alt": 224},
+                           crop_regime={"age": "serve", "age_alt": "sq1.0"},
+                           age_ensemble={"mae": 4.07, "mae_by_decade": {30: 4.47}, "method": "mean",
+                                         "gain_vs_primary": 0.0749, "gain_ci95": [0.03, 0.12], "measured_on": "x"})
+        r = a._estimate_age({"age": IMG, "age_alt": IMG})
+        assert r["predicted_age"] == 33.0                            # mean of 30 and 36
+        assert r["mae_years"] == 4.07 and r["mae_by_decade"] == {30: 4.47}
+        assert r["ensemble"]["members"]["age"]["predicted_age"] == 30.0
+        assert r["ensemble"]["members"]["age_alt"] == {"predicted_age": 36.0, "crop_regime": "sq1.0"}
+        assert r["ensemble"]["gain_ci95"] == [0.03, 0.12]
+
+    def test_alt_loaded_but_no_ensemble_meta_falls_back_to_single(self):
+        # the loader never lets this state happen, but the estimator must still be safe
+        a = _bare_analyzer(models={"age": _FixedLogits(30), "age_alt": _FixedLogits(36)},
+                           sizes={"age": 224, "age_alt": 224}, age_ensemble=None)
+        r = a._estimate_age({"age": IMG, "age_alt": IMG})
+        assert r["predicted_age"] == 33.0 and r["mae_years"] == 4.15 and "ensemble" not in r
+
+    def test_missing_alt_crop_uses_primary_only(self):
+        a = _bare_analyzer(models={"age": _FixedLogits(30), "age_alt": _FixedLogits(36)},
+                           sizes={"age": 224, "age_alt": 224}, age_ensemble={"mae": 4.07, "mae_by_decade": None, "method": "mean"})
+        r = a._estimate_age({"age": IMG})
+        assert r["predicted_age"] == 30.0 and r["mae_years"] == 4.15 and "ensemble" not in r

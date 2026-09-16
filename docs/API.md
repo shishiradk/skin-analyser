@@ -222,9 +222,18 @@ because that scale does start at `none`. When `low_confidence` is true, soften t
   "value": 46, "unit": "years",
   "uncertainty": 6,
   "uncertainty_basis": "validation MAE for the 40-49 age band …",
-  "global_mae_years": 4.15,
-  "crop_regime": "serve" }
+  "global_mae_years": 4.07,
+  "crop_regime": "serve",
+  "ensemble": {                 // present when both age checkpoints are loaded (they are, in production)
+    "method": "mean of the two expected ages",
+    "members": { "age": {"predicted_age": 45.6, "crop_regime": "serve"},
+                 "age_alt": {"predicted_age": 46.9, "crop_regime": "sq1.0"} },
+    "gain_vs_single_years": 0.075, "gain_ci95": [0.034, 0.116] } }
 ```
+
+`value` is the served estimate; when `ensemble` is present it is the mean of two models trained on
+different crops of the same face, and the members' own estimates are there for transparency. Show
+`value`; you do not need to show the members.
 
 Display as **"46 ± 6"** or "around 46", never a bare number — the model is honest about its
 error and the UI should be too. `uncertainty` changes with the predicted age (≈3 at 25, ≈6 at

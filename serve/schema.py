@@ -63,11 +63,14 @@ MODEL_CARD: Dict[str, Dict[str, str]] = {
     },
     "age": {
         "name": "Perceived age",
-        "architecture": "VOLO-d1 (v3: init from v2, which was MiVOLO init), ordinal 101-bin, "
-                        "expected-value decode",
-        "validation": "v3: MAE 4.15 years UNDER SERVING CONDITIONS (YuNet-cropped held-out "
-                      "faces; RMSE 6.09, within-5y 70.1%). v2 scored 4.23 on tight aligned crops "
-                      "but 4.97 on the crops it was actually served - that gap is what v3 fixes.",
+        "architecture": "Two VOLO-d1 ordinal 101-bin heads (v3 trained on the `serve` crop, v3b on "
+                        "`sq1.0`; both init from v2), served as the mean of their expected ages. "
+                        "Falls back to v3 alone if the second checkpoint is absent.",
+        "validation": "Ensemble: MAE 4.07 years UNDER SERVING CONDITIONS on 3,402 YuNet-cropped "
+                      "held-out faces (v3 alone 4.15, v3b alone 4.19; the pair beats v3 by 0.075 y, "
+                      "paired 95% CI [+0.03, +0.12] - chosen after seeing both, so treat the gain as "
+                      "slightly optimistic). v2 scored 4.23 on tight aligned crops but 4.97 on the "
+                      "crops it was actually served; that gap is what v3 fixed.",
         "label_provenance": "REAL human labels: UTKFace (23,708) + APPA-REAL (7,591, "
                             "document-verified real ages). Validated on 3,402 held-out UTKFace "
                             "faces never trained on.",
@@ -282,8 +285,12 @@ def normalise(raw: Dict[str, Any]) -> Dict[str, Any]:
             **unc,
             global_mae_years=mae,
             crop_regime=g.get("crop_regime"),
-            basis="expected value over 101 age bins; rounded - a decimal would imply precision "
-                  "this model does not have",
+            # when two age members are loaded the analyzer reports both estimates and the pair's
+            # measured gain; forwarded verbatim so the average never hides its inputs
+            **({"ensemble": g["ensemble"]} if isinstance(g.get("ensemble"), dict) else {}),
+            basis=("mean of two models' expected values over 101 age bins" if g.get("ensemble")
+                   else "expected value over 101 age bins") + "; rounded - a decimal would imply "
+                  "precision this model does not have",
         ))
 
     # -- t-zone: region ------------------------------------------------------

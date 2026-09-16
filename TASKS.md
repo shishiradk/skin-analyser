@@ -4,7 +4,7 @@ Each task is self-contained: why it exists, exactly what to change, how to prove
 Work them in order within a priority band. Do not start a task whose **Blocked on** line names
 something a human has not done yet — do the agent-side half and stop.
 
-Last reconciled: 2026-09-15. T1, T4, T5, T6, T9 done by OpenCode (reviewed, corrected, committed); T2, T7 done; T3 agent half done.
+Last reconciled: 2026-09-16. T1, T4, T5, T6, T9 done by OpenCode (reviewed, corrected, committed); T2, T7 done; T3 agent half done; age served as a v3+v3b ensemble (4.07).
 
 ---
 
@@ -282,6 +282,6 @@ dataset refs in `GUIDE.md §1`.
 `eval/invariants.py` harness · queue with position/ETA · API keys, rate limit, delete/export,
 retention · store-readiness docs · GitHub CI + keep-alive · age v3 serving-crop fix ·
 "mild acne" display fix · fp16 metadata-loss fix · sharpness hint fix · `queue.py` rename ·
-crop-regime tests (55) · v3b evaluated · docs/04 v3 section · app.py removed · crop tag on test page ·
+crop-regime tests (55) · v3b evaluated · **age ensemble v3+v3b, 4.146 → 4.071** · docs/04 v3 section · app.py removed · crop tag on test page ·
 fairness audit ported to eval/fairness_audit.py and run on v3 · nb10 written + pushed · stamp_crop_regime.py ·
 eval/score_labelled.py with its own tests.

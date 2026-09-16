@@ -225,6 +225,30 @@ def _read_age_meta(ckpt):
     return mae, by_decade, regime
 
 
+def _read_ensemble_meta(ckpt, partner_file: Optional[str]) -> Optional[Dict]:
+    """The ensemble numbers stamped in an `age_alt` checkpoint, if they were measured WITH
+    `partner_file`. An ensemble's MAE is a property of the pair, not of either member; if the
+    primary that loaded is not the one the alt was measured against, there is no honest number
+    to report and the caller must not serve the combination."""
+    if not isinstance(ckpt, dict) or partner_file is None:
+        return None
+    if ckpt.get("ensemble_with") != partner_file:
+        return None
+    mae = ckpt.get("ensemble_mae")
+    if not isinstance(mae, (int, float)):
+        return None
+    mbd = ckpt.get("ensemble_mae_by_decade")
+    return {
+        "with": partner_file,
+        "mae": round(float(mae), 2),
+        "mae_by_decade": ({int(k): float(v) for k, v in mbd.items()} if isinstance(mbd, dict) and mbd else None),
+        "gain_vs_primary": ckpt.get("ensemble_gain_vs_v3"),
+        "gain_ci95": ckpt.get("ensemble_gain_ci95"),
+        "method": ckpt.get("ensemble_method", "mean of expected ages"),
+        "measured_on": ckpt.get("ensemble_measured_on"),
+    }
+
+
 def _preprocess(img_rgb: np.ndarray, size: int) -> torch.Tensor:
     """RGB uint8 HxWx3 -> (1,3,size,size) ImageNet-normalised float tensor."""
     x = cv2.resize(img_rgb, (size, size), interpolation=cv2.INTER_LINEAR).astype(np.float32) / 255.0
@@ -251,9 +275,20 @@ class SkinAnalyzer:
         "age": (["age_volo_v3_final.pt",
                  "age_volo_mivolo_final.pt", "age_volo_mivolo_last.pt",
                  "age_vitb16_final.pt", "age_vitb16_last.pt"], 224),
+        # Second age member. v3 (trained+served on `serve`) and v3b (trained+served on `sq1.0`)
+        # tie alone - 4.146 vs 4.188, CI through zero - but they saw different views of every
+        # face, and the mean of their two estimates scores 4.071 on the same 3,402 held-out
+        # faces (paired CI [+0.03, +0.12] vs v3), with the largest gains where v3 is weakest:
+        # Black faces +0.18 y, 70s/80s +0.5 y. Cost: one extra 0.11 s pass. The ensemble's own
+        # measured MAE and per-decade table are stamped in THIS checkpoint (`ensemble_*` keys)
+        # and are used only when its declared partner is the primary that actually loaded.
+        "age_alt": (["age_volo_v3_sq1.0_final.pt"], 224),
         "wrinkle": (["wrinkle_seg_1024_final.pt", "wrinkle_seg_unetpp_final.pt",
                      "wrinkle_seg_unetpp_last.pt", "wrinkle_seg_best.pt"], 512),
     }
+    # Absent optional members are simply not loaded - they never appear in `missing`, so a
+    # deployment without the second age checkpoint is a healthy single-model deployment.
+    _OPTIONAL = {"age_alt"}
     # fallback if a checkpoint predates the thresholds (GT coverage quartiles from nb-06)
     _DEFAULT_WRINKLE_THRESHOLDS = [0.0032, 0.0054, 0.0082]
 
@@ -273,6 +308,10 @@ class SkinAnalyzer:
         # historical default. See _crop_for().
         self.crop_regime: Dict[str, str] = {}
         self.age_mae_by_decade: Optional[Dict[int, float]] = None
+        # Filled only when age_alt loads AND its stamped partner is the age checkpoint that
+        # actually loaded: {"mae", "mae_by_decade", "with", "gain_ci95", ...}. See _estimate_age.
+        self.age_ensemble: Optional[Dict] = None
+        self._age_primary_file: Optional[str] = None
         self.face_init_error: Optional[str] = None
         self.last_face_status: str = "not_run"
         self._face_backend: Optional[str] = None
@@ -298,7 +337,7 @@ class SkinAnalyzer:
             return DINOv2Classifier(num_classes=4)
         if key == "oily_seg":
             return _build_segmenter()
-        if key == "age":
+        if key in ("age", "age_alt"):
             # arch is determined by which checkpoint was found
             if path is not None and "vitb16" in path.name.lower():
                 return AgeModel("vit_base_patch16_224.augreg_in21k", embed_dim=768)
@@ -311,7 +350,8 @@ class SkinAnalyzer:
         for key, (names, size) in self._SPEC.items():
             path = self._find(names)
             if path is None:
-                self.missing.append(key)
+                if key not in self._OPTIONAL:
+                    self.missing.append(key)
                 continue
             try:
                 model = self._build(key, path)
@@ -333,6 +373,21 @@ class SkinAnalyzer:
                         self.age_mae_by_decade = age_mbd
                     if age_regime is not None:
                         self.crop_regime[key] = age_regime
+                    self._age_primary_file = path.name
+                elif key == "age_alt":
+                    # its own crop, like any model; its ensemble numbers count only if the
+                    # partner it was measured with is the primary that loaded (dict order
+                    # guarantees "age" was processed first)
+                    _, _, alt_regime = _read_age_meta(ckpt)
+                    if alt_regime is not None:
+                        self.crop_regime[key] = alt_regime
+                    ens = _read_ensemble_meta(ckpt, self._age_primary_file)
+                    if ens is None:
+                        warnings.warn(f"[age_alt] {path.name} has no ensemble metadata for partner "
+                                      f"{self._age_primary_file!r}; loading it would serve an "
+                                      f"unmeasured combination - skipped")
+                        continue
+                    self.age_ensemble = ens
                 else:
                     # a checkpoint that names its training crop is served that crop
                     regime = ckpt.get("crop_regime") if isinstance(ckpt, dict) else None
@@ -479,7 +534,7 @@ class SkinAnalyzer:
         if "wrinkle" in self.models:
             out["wrinkle"] = self._wrinkle_from_seg(crop("wrinkle"))
         if "age" in self.models:
-            out["age"] = self._estimate_age(crop("age"))
+            out["age"] = self._estimate_age({k: crop(k) for k in ("age", "age_alt") if k in self.models})
         if "oily_seg" in self.models:
             out["oily_regions"] = self._segment(crop("oily_seg"))
         return out
@@ -497,19 +552,44 @@ class SkinAnalyzer:
             "probabilities": {labels[i]: round(float(probs[i]), 4) for i in range(len(labels))},
         }
 
-    def _estimate_age(self, img: np.ndarray) -> Dict:
-        x = _preprocess(img, self.sizes["age"]).to(self.device)
-        logits = self.models["age"](x)
-        probs = F.softmax(logits, dim=1)[0].cpu()
+    def _expected_age(self, key: str, img: np.ndarray) -> float:
+        """Expected value over the 101 bins for one age member, fed its own crop."""
+        x = _preprocess(img, self.sizes[key]).to(self.device)
+        probs = F.softmax(self.models[key](x), dim=1)[0].cpu()
         bins = torch.arange(probs.shape[0], dtype=torch.float32)
-        out = {"predicted_age": round(float((probs * bins).sum()), 1),
-               # report the MAE of whichever checkpoint actually loaded, not a constant
-               "mae_years": self.age_mae_years,
-               "crop_regime": self.crop_regime.get("age", DEFAULT_CROP_REGIME)}
-        if self.age_mae_by_decade:
-            # per-decade error measured for THIS checkpoint under THIS crop; schema.py
-            # uses it for the per-prediction uncertainty instead of a module constant
-            out["mae_by_decade"] = {int(k): round(v, 2) for k, v in self.age_mae_by_decade.items()}
+        return float((probs * bins).sum())
+
+    def _estimate_age(self, crops: Dict[str, np.ndarray]) -> Dict:
+        """`crops` maps each loaded age member ("age", optionally "age_alt") to ITS crop.
+
+        With one member this is the v3 estimate. With two, the reported age is the mean of the
+        two expected ages, and the MAE / per-decade table come from the ensemble numbers
+        stamped in the alt checkpoint (measured for exactly this pair on the held-out split).
+        Both members' individual estimates are returned so nothing is hidden by the average."""
+        members = {k: self._expected_age(k, crops[k]) for k in ("age", "age_alt")
+                   if k in self.models and k in crops}
+        ensemble = self.age_ensemble is not None and len(members) == 2
+        age = sum(members.values()) / len(members)
+        mae = self.age_ensemble["mae"] if ensemble else self.age_mae_years
+        mbd = (self.age_ensemble["mae_by_decade"] if ensemble else self.age_mae_by_decade)
+        out: Dict = {"predicted_age": round(age, 1),
+                     # report the MAE of what actually produced this number, not a constant
+                     "mae_years": mae,
+                     "crop_regime": self.crop_regime.get("age", DEFAULT_CROP_REGIME)}
+        if mbd:
+            # per-decade error measured for THIS model/pair under THIS crop; schema.py uses it
+            # for the per-prediction uncertainty instead of a module constant
+            out["mae_by_decade"] = {int(k): round(v, 2) for k, v in mbd.items()}
+        if ensemble:
+            out["ensemble"] = {
+                "method": self.age_ensemble["method"],
+                "members": {k: {"predicted_age": round(v, 1),
+                                "crop_regime": self.crop_regime.get(k, DEFAULT_CROP_REGIME)}
+                            for k, v in members.items()},
+                "gain_vs_single_years": self.age_ensemble.get("gain_vs_primary"),
+                "gain_ci95": self.age_ensemble.get("gain_ci95"),
+                "basis": self.age_ensemble.get("measured_on"),
+            }
         return out
 
     def _wrinkle_from_seg(self, img: np.ndarray) -> Dict:

@@ -28,6 +28,7 @@ FILES = [
 # without failing if it does not yet - so a build can run before and after a model upgrade.
 OPTIONAL = [
     "checkpoints/age_volo_v3_final.pt",             # age v3: serving-crop trained, MAE 4.15
+    "checkpoints/age_volo_v3_sq1.0_final.pt",       # age v3b: second ensemble member -> 4.07 together
 ]
 
 
