@@ -4,7 +4,7 @@ Each task is self-contained: why it exists, exactly what to change, how to prove
 Work them in order within a priority band. Do not start a task whose **Blocked on** line names
 something a human has not done yet — do the agent-side half and stop.
 
-Last reconciled: 2026-09-16. T1, T4, T5, T6, T9 done by OpenCode (reviewed, corrected, committed); T2, T7 done; T3 agent half done; age served as a v3+v3b ensemble (4.07).
+Last reconciled: 2026-09-16. T1-T7, T9, T12 done; age served as a v3+v3b ensemble (4.07); skin_type served the whole frame (nb10). Open: T8 (needs H6), T10 (needs the go), T11, T13.
 
 ---
 
@@ -39,7 +39,6 @@ python -m uvicorn serve.api:app --port 8001         # real stack, needs checkpoi
 |---|---|---|
 | H1 | **Redeploy the Space**: `python -c "from huggingface_hub import login; login()"` then `python serve/deploy_hf.py` | The Space still serves **v2 age on the bad crop** (MAE 4.97 in production). Everything since `dcaf1c7` (auth, queue, delete, v3) is local only |
 | H2 | Space → Settings → Secrets → `API_KEYS` (before H1) | Or the redeploy goes up open |
-| H4 | Run https://www.kaggle.com/code/shishiradhikari11/serving-crop-audit-all with T4 (~15 min) | The other models' crop audits; feeds the second half of T3 |
 | H5 | UptimeRobot on `/health`, 5-min, keyword `"status":"ok"` | Store reviewer's first tap must not hit a sleeping Space |
 | H6 | Put ~10 real face photos in `eval/images/` (gitignored) | Unblocks T8. Two visibly wrinkled, three young-and-clear |
 
@@ -105,7 +104,7 @@ serving-crop predictions. v3 improved every group EXCEPT Black faces (4.72 -> 4.
 -0.72 -> -1.54); race gap 1.53 y persists; gender gap narrowed to 0.30 and straddles zero. Card
 updated; `reports/age_fairness_audit_v3.json`. Re-run for any future checkpoint in seconds.
 
-### T3 · Crop audit for the other four models  `[agent half DONE 2026-09-15 · H4 runs]`
+### ~~T3 · Crop audit for the other four models~~  `DONE 2026-09-16`
 
 **Why.** nb-09 proved the age model was served a crop that scored **the same as no face
 detection at all**. The other four models were validated on *their* datasets' crops and are
@@ -142,11 +141,11 @@ as `serving-crop-audit-all` with the four kernel outputs + datasets attached. St
 (write a tiny script `serve/stamp_crop_regime.py <ckpt> <regime>` that adds the key and
 re-saves — the analyzer already honours it; **no analyzer change**). fp16 it, redeploy (H1).
 
-**Status.** `notebooks/10-serving-crop-audit-all.ipynb` written (wrinkle, acne, skin_type; oily_seg
-excluded with reason), helpers smoke-tested locally against the analyzer's geometry, pushed as
-`shishiradhikari11/serving-crop-audit-all` with all three datasets attached. `serve/stamp_crop_regime.py`
-built and tested. **Waiting on H4** (T4 run). Then: read `serving_crop_audit.json`, stamp any ADOPT,
-fp16, commit `reports/serving-crop-audit/`, update the model cards' `limits`.
+**Outcome.** Ran on T4; all three gates reproduced their published numbers exactly.
+**skin_type: `full` 90.95% vs `serve` 85.56%** (gap CI [+3.3, +7.6] pp; every tighter crop worse) ->
+ADOPT `full`, stamped into `classifier_dinov2_final.pt`, `full` regime added to the analyzer.
+acne: `serve` 84.83% beats the training frame 83.45% -> keep. wrinkle: `serve` costs 0.012 Dice,
+under the 0.02 bar -> keep. Cards updated with served-condition numbers. `reports/serving-crop-audit/`.
 
 **Done when.** Decision per model recorded in `reports/serving-crop-audit/`; any winning regime
 stamped into its checkpoint and reflected in `/v2/metrics` `models.*.limits`.
@@ -259,13 +258,11 @@ correction. **Low priority**: nice for the demo, irrelevant to marks.
 
 ## P3 — only if there is time
 
-### T12 · Fast mode for crowds  `[agent · measurement folded into nb10, waits on H4]`
+### ~~T12 · Fast mode for crowds~~  `CLOSED 2026-09-16 - do not ship`
 
-Wrinkle at 1024 px is 3.4 s of the 5 s scan. Add `INFERENCE_FAST=1` → serve wrinkle at 512 px.
-**Measure the Dice cost first** — nb10's wrinkle section now does this (`fast_mode_512` in
-`serving_crop_audit.json`: Dice @512 vs @1024 on the serve crop, paired CI, severity agreement,
-ms/img) and prints whether the 0.55 threshold is met. Do not write the switch until that number
-exists; if Dice drops below 0.55 do not ship it. Report it in
+Measured: wrinkle at 512 px scores Dice **0.434** vs 0.620 at 1024 (-0.186, CI [-0.20, -0.17]),
+far below the 0.55 floor. The structures a wrinkle is do not survive the downscale. No fast mode;
+the queue's position + ETA is the crowd strategy. Stated in the wrinkle model card. Report it in
 `/health.config` so the demo operator can see which mode is on.
 
 ### T13 · Promote winning Kaggle outputs to datasets  `[agent]`
@@ -283,5 +280,6 @@ dataset refs in `GUIDE.md §1`.
 retention · store-readiness docs · GitHub CI + keep-alive · age v3 serving-crop fix ·
 "mild acne" display fix · fp16 metadata-loss fix · sharpness hint fix · `queue.py` rename ·
 crop-regime tests (55) · v3b evaluated · **age ensemble v3+v3b, 4.146 → 4.071** · docs/04 v3 section · app.py removed · crop tag on test page ·
-fairness audit ported to eval/fairness_audit.py and run on v3 · nb10 written + pushed · stamp_crop_regime.py ·
+fairness audit ported to eval/fairness_audit.py and run on v3 · nb10 run: skin_type -> `full` (+5.4 pp), fast mode
+closed (Dice 0.43) · stamp_crop_regime.py ·
 eval/score_labelled.py with its own tests.

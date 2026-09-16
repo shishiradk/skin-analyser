@@ -39,7 +39,9 @@ MODEL_CARD: Dict[str, Dict[str, str]] = {
     "acne": {
         "name": "Breakouts",
         "architecture": "DINOv2 ViT-B/14 + MLP head, 4 ordinal grades",
-        "validation": "83.45% exact, 100% within-1 grade, grade-MAE 0.166",
+        "validation": "83.45% exact, 100% within-1 grade on the training-style frame; 84.83% exact "
+                      "on the face crop actually served (the crop does not hurt this model - "
+                      "notebooks/10-serving-crop-audit-all.ipynb).",
         "label_provenance": "REAL human labels (ACNE04, 1,457 images)",
         "limits": "Small dataset, at its ceiling; 'severe' recall is the weak class (0.65). The "
                   "training scale has NO 'clear' grade - every ACNE04 face has some acne - so "
@@ -48,18 +50,32 @@ MODEL_CARD: Dict[str, Dict[str, str]] = {
     },
     "skin_type": {
         "name": "Skin type",
-        "architecture": "DINOv2 ViT-B/14 + MLP head, 3 classes",
-        "validation": "90.95% val accuracy",
+        "architecture": "DINOv2 ViT-B/14 + MLP head, 3 classes; fed the WHOLE upload, not a face crop",
+        "validation": "90.95% val accuracy on whole frames. The same model fed the face-crop the "
+                      "other models use scores 85.56% on the same 630 images (paired 95% CI on the "
+                      "gap [+3.3, +7.6] pp); every tighter crop is worse (sq1.4 87.0%, sq1.0 76.5%, "
+                      "raw box 69.7%). Measured by notebooks/10-serving-crop-audit-all.ipynb; the "
+                      "checkpoint now records crop_regime=full.",
         "label_provenance": "REAL human labels (oily / dry / normal)",
-        "limits": "Three coarse classes; no 'combination' class exists in the training data.",
+        "limits": "Three coarse classes; no 'combination' class exists in the training data. This "
+                  "model learned from whole dataset frames - 48 of its 630 val images have no "
+                  "detectable face at all - and it wants the whole frame. A phone selfie is a "
+                  "different kind of whole frame (more background, smaller face); the 90.95% was "
+                  "NOT measured on selfies. Read `image_quality` first: a photo the gate rejects is "
+                  "one this model has no basis for.",
     },
     "wrinkle": {
         "name": "Lines",
         "architecture": "U-Net++ EfficientNet-B4 binary segmentation @1024px",
-        "validation": "Dice 0.632; severity 60.5% exact, 95.5% within-1 grade",
+        "validation": "Dice 0.632 on the training-style frame; 0.620 on the face crop actually "
+                      "served (paired gap +0.012, CI [+0.007, +0.016] - under the 0.02 bar set "
+                      "before measuring, so the crop was kept). Severity 60.0% exact / 95.5% "
+                      "within-1 on the frame, 55.5% / 91.0% on the served crop.",
         "label_provenance": "REAL human-annotated masks (1,000 FFHQ-Wrinkle)",
         "limits": "Severity bands are quartiles of the FFHQ training distribution, so 'severe' "
-                  "means 'top quartile of that dataset' - it is NOT a clinical grade.",
+                  "means 'top quartile of that dataset' - it is NOT a clinical grade. The model "
+                  "needs its full 1024 px input: at 512 px Dice falls to 0.434 (-0.186, CI "
+                  "[-0.20, -0.17]), so there is no fast mode - a crowd waits for the real one.",
     },
     "age": {
         "name": "Perceived age",

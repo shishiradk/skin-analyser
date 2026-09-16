@@ -145,9 +145,17 @@ def _state_dict(ckpt):
 #
 # `serve` scored the same as feeding the whole image: the expansion is so large that on most
 # photos it runs off the frame (75% of crops clipped at a border) and the face ends up at
-# ~40% of the 224 px input. The models trained on tight crops never saw that. Any model whose
-# checkpoint records a `crop_regime` is fed that regime; the rest keep `serve` because that
-# is what THEY were validated against, and nobody has measured them under anything else.
+# ~40% of the 224 px input. The models trained on tight crops never saw that.
+#
+# nb-10 then asked the same question of the other models on THEIR held-out splits:
+#
+#     skin_type  full 0.9095  serve 0.8556  sq1.4 0.8698  sq1.0 0.7651  box 0.6968  -> ADOPT full
+#     acne       full 0.8345  serve 0.8483  sq1.4 0.8483  sq1.0 0.8103  box 0.7931  -> keep serve
+#     wrinkle    full 0.6318  serve 0.6198  sq1.4 0.6236  sq1.0 0.5863  box 0.5345  -> keep serve
+#                (Dice; `serve` costs 0.012, under the 0.02 pre-registered bar)
+#
+# Any model whose checkpoint records a `crop_regime` is fed that regime; the rest keep `serve`
+# because that is what they were validated against.
 # ----------------------------------------------------------------------------
 _Box = Tuple[float, float, float, float]
 
@@ -156,6 +164,16 @@ def _clip_crop(img: np.ndarray, x1: float, y1: float, x2: float, y2: float) -> O
     h, w = img.shape[:2]
     x1, y1, x2, y2 = int(max(0, x1)), int(max(0, y1)), int(min(w, x2)), int(min(h, y2))
     return img[y1:y2, x1:x2] if (x2 - x1 >= 24 and y2 - y1 >= 24) else None
+
+
+def _crop_full(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
+    """The whole upload, face or no face. nb-10 measured the skin-type classifier at 90.95% on
+    its own val frames and 85.56% on the `serve` crop of the same frames (paired CI on the
+    gap [+3.3, +7.6] pp); every tighter crop was worse still, and 48/630 of its training-style
+    images have no detectable face at all. That model learned from whole frames and wants
+    the whole frame. Note the caveat in the model card: a phone selfie is a different kind of
+    whole frame from a dataset image."""
+    return img
 
 
 def _crop_serve(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
@@ -198,6 +216,7 @@ def _crop_aligned(k: float):
 
 
 _CROP_REGIMES = {
+    "full": _crop_full,
     "serve": _crop_serve,
     "box": _crop_box,
     **{f"sq{k}": _crop_sq(k) for k in (1.0, 1.2, 1.4, 1.6)},

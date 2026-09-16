@@ -1,0 +1,147 @@
+{
+  "notebook": "10-serving-crop-audit-all",
+  "device": "cuda",
+  "regimes": [
+    "full",
+    "serve",
+    "box",
+    "sq1.0",
+    "sq1.4"
+  ],
+  "gates": {
+    "wrinkle": {
+      "metric": "dice",
+      "published": 0.632,
+      "tol": 0.015
+    },
+    "acne": {
+      "metric": "acc",
+      "published": 0.8345,
+      "tol": 0.02
+    },
+    "skin_type": {
+      "metric": "acc",
+      "published": 0.9095,
+      "tol": 0.02
+    }
+  },
+  "min_gain": {
+    "wrinkle": 0.02,
+    "acne": 0.03,
+    "skin_type": 0.02
+  },
+  "results": {
+    "wrinkle": {
+      "serve": 0.6198180978276178,
+      "full": 0.6318145746383906,
+      "serve_cost_vs_full": 0.011996476810772871,
+      "best_regime": "full",
+      "best": 0.6318145746383906,
+      "gain_vs_serve": 0.011996476810772871,
+      "gain_ci95": [
+        0.007448099385643622,
+        0.016382563939698787
+      ],
+      "adopt": false,
+      "n": 200,
+      "regimes": {
+        "full": 0.6318145746383906,
+        "serve": 0.6198180978276178,
+        "box": 0.5345338734386536,
+        "sq1.0": 0.586320536448031,
+        "sq1.4": 0.6236408357984017
+      },
+      "severity": {
+        "full": {
+          "exact": 0.6,
+          "within1": 0.955
+        },
+        "serve": {
+          "exact": 0.555,
+          "within1": 0.91
+        },
+        "box": {
+          "exact": 0.415,
+          "within1": 0.775
+        },
+        "sq1.0": {
+          "exact": 0.46,
+          "within1": 0.845
+        },
+        "sq1.4": {
+          "exact": 0.575,
+          "within1": 0.945
+        }
+      },
+      "fast_mode_512": {
+        "dice": 0.4338588361326457,
+        "dice_delta_vs_1024": -0.18595926169497207,
+        "delta_ci95": [
+          -0.2037007753605574,
+          -0.1696105239760587
+        ],
+        "sev_exact": 0.505,
+        "sev_within1": 0.87,
+        "median_ms": 46.10764980316162,
+        "ship_threshold_dice": 0.55,
+        "meets_threshold": false
+      },
+      "note": "FFHQ-Wrinkle images are 1024 aligned faces, so `full` IS the training crop and every other regime is a sub-crop of it. Severity truth is the FULL-image mask coverage; sev_pred is the crop coverage, i.e. what production would report."
+    },
+    "acne": {
+      "serve": 0.8482758620689655,
+      "full": 0.8344827586206897,
+      "serve_cost_vs_full": -0.01379310344827589,
+      "best_regime": "serve",
+      "best": 0.8482758620689655,
+      "gain_vs_serve": 0.0,
+      "gain_ci95": [
+        0.0,
+        0.0
+      ],
+      "adopt": false,
+      "n": 290,
+      "regimes": {
+        "full": 0.8344827586206897,
+        "serve": 0.8482758620689655,
+        "box": 0.7931034482758621,
+        "sq1.0": 0.8103448275862069,
+        "sq1.4": 0.8482758620689655
+      },
+      "within1": {
+        "full": 1.0,
+        "serve": 1.0,
+        "box": 1.0,
+        "sq1.0": 1.0,
+        "sq1.4": 1.0
+      },
+      "note": "ACNE04 images are already face-level; `full` is the training condition."
+    },
+    "skin_type": {
+      "serve": 0.8555555555555555,
+      "full": 0.9095238095238095,
+      "serve_cost_vs_full": 0.053968253968254,
+      "best_regime": "full",
+      "best": 0.9095238095238095,
+      "gain_vs_serve": 0.053968253968254,
+      "gain_ci95": [
+        0.03333333333333333,
+        0.0761904761904762
+      ],
+      "adopt": true,
+      "n": 630,
+      "regimes": {
+        "full": 0.9095238095238095,
+        "serve": 0.8555555555555555,
+        "box": 0.6968253968253968,
+        "sq1.0": 0.765079365079365,
+        "sq1.4": 0.8698412698412699
+      },
+      "note": "48/630 val images had no detectable face - this dataset is not all face photos; those rows fell back to `full` under every regime, as production would."
+    }
+  },
+  "excluded": {
+    "oily_seg": "synthetic labels; served output is geometry only"
+  },
+  "checkpoints_from": "shishir11/skin-analyser-api (fp16, the deployed weights)"
+}
