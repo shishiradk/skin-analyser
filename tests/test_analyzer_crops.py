@@ -351,7 +351,71 @@ class TestEstimateAge:
         a = _bare_analyzer(models={"age": _FixedLogits(30), "age_alt": _FixedLogits(36)},
                            sizes={"age": 224, "age_alt": 224}, age_ensemble=None)
         r = a._estimate_age({"age": IMG, "age_alt": IMG})
-        assert r["predicted_age"] == 33.0 and r["mae_years"] == 4.15 and "ensemble" not in r
+        # an unmeasured combination is never averaged: the primary is served with ITS mae
+        assert r["predicted_age"] == 30.0 and r["mae_years"] == 4.15 and "ensemble" not in r
+
+    def test_three_members_average_when_trio_was_measured(self):
+        a = _bare_analyzer(models={"age": _FixedLogits(30), "age_alt": _FixedLogits(36),
+                                   "age_v2": _FixedLogits(24)},
+                           sizes={"age": 224, "age_alt": 224, "age_v2": 224},
+                           crop_regime={"age": "serve", "age_alt": "sq1.0", "age_v2": "serve"},
+                           age_ensemble={"mae": 4.18, "mae_by_decade": {20: 2.71}, "method": "mean of three",
+                                         "n_members": 3})
+        r = a._estimate_age({"age": IMG, "age_alt": IMG, "age_v2": IMG})
+        assert r["predicted_age"] == 30.0                            # mean of 30, 36, 24
+        assert r["mae_years"] == 4.18 and r["mae_by_decade"] == {20: 2.71}
+        assert set(r["ensemble"]["members"]) == {"age", "age_alt", "age_v2"}
+
+    def test_trio_meta_with_a_member_missing_serves_primary_only(self):
+        a = _bare_analyzer(models={"age": _FixedLogits(30), "age_alt": _FixedLogits(36),
+                                   "age_v2": _FixedLogits(24)},
+                           sizes={"age": 224, "age_alt": 224, "age_v2": 224},
+                           age_ensemble={"mae": 4.18, "mae_by_decade": None, "method": "m", "n_members": 3})
+        r = a._estimate_age({"age": IMG, "age_alt": IMG})          # v2 crop absent
+        assert r["predicted_age"] == 30.0 and r["mae_years"] == 4.15 and "ensemble" not in r
+
+
+class TestMatchCrop:
+    """`match0.21`: the face box fills ~21% of the crop, whatever the upload's framing."""
+    f = staticmethod(lambda img, box: __import__("serve.analyzer", fromlist=["_CROP_REGIMES"])
+                     ._CROP_REGIMES["match0.21"](img, box, None))
+
+    def test_wide_webcam_frame_is_cropped_to_training_framing(self):
+        img = np.zeros((720, 1280, 3), np.uint8)
+        box = (600.0, 300.0, 100.0, 100.0)                  # face = 1% of the frame
+        c = self.f(img, box)
+        assert c.shape[0] == c.shape[1]
+        assert abs(100 * 100 / (c.shape[0] * c.shape[1]) - 0.21) < 0.01
+
+    def test_tightly_framed_photo_is_returned_whole(self):
+        img = np.zeros((640, 640, 3), np.uint8)
+        c = self.f(img, (170.0, 170.0, 300.0, 300.0))       # face = 22% already
+        assert c is img
+
+    def test_face_near_edge_stays_inside_the_image(self):
+        img = np.zeros((720, 1280, 3), np.uint8)
+        c = self.f(img, (0.0, 0.0, 120.0, 120.0))
+        assert c is not None and c.shape[0] == c.shape[1] and c.shape[0] < 720
+
+
+class TestTrioMeta:
+    PAIR = ["age_volo_v3_final.pt", "age_volo_v3_sq1.0_final.pt"]
+
+    def test_accepts_exact_partner_list(self):
+        m = _read_ensemble_meta({"ensemble_with": self.PAIR, "ensemble_mae": 4.18}, self.PAIR)
+        assert m is not None and m["n_members"] == 3 and m["mae"] == 4.18
+
+    def test_rejects_when_alt_did_not_load(self):
+        assert _read_ensemble_meta({"ensemble_with": self.PAIR, "ensemble_mae": 4.18},
+                                   [self.PAIR[0], None]) is None
+
+    def test_rejects_other_partners(self):
+        assert _read_ensemble_meta({"ensemble_with": self.PAIR, "ensemble_mae": 4.18},
+                                   ["age_volo_mivolo_final.pt", self.PAIR[1]]) is None
+
+    def test_pair_meta_still_reports_two_members(self):
+        m = _read_ensemble_meta({"ensemble_with": self.PAIR[0], "ensemble_mae": 4.07}, self.PAIR[0])
+        assert m["n_members"] == 2
 
     def test_missing_alt_crop_uses_primary_only(self):
         a = _bare_analyzer(models={"age": _FixedLogits(30), "age_alt": _FixedLogits(36)},
