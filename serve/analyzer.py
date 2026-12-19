@@ -160,10 +160,50 @@ def _state_dict(ckpt):
 _Box = Tuple[float, float, float, float]
 
 
-def _clip_crop(img: np.ndarray, x1: float, y1: float, x2: float, y2: float) -> Optional[np.ndarray]:
+_Rect = Tuple[int, int, int, int]   # x1, y1, x2, y2 in original-image pixels (x2/y2 exclusive)
+
+
+def _clip_rect(img: np.ndarray, x1: float, y1: float, x2: float, y2: float) -> Optional[_Rect]:
+    """The pixel rectangle _clip_crop slices, or None when it degenerates below 24 px."""
     h, w = img.shape[:2]
     x1, y1, x2, y2 = int(max(0, x1)), int(max(0, y1)), int(min(w, x2)), int(min(h, y2))
-    return img[y1:y2, x1:x2] if (x2 - x1 >= 24 and y2 - y1 >= 24) else None
+    return (x1, y1, x2, y2) if (x2 - x1 >= 24 and y2 - y1 >= 24) else None
+
+
+def _clip_crop(img: np.ndarray, x1: float, y1: float, x2: float, y2: float) -> Optional[np.ndarray]:
+    r = _clip_rect(img, x1, y1, x2, y2)
+    return None if r is None else img[r[1]:r[3], r[0]:r[2]]
+
+
+# Where each axis-aligned regime sits in the ORIGINAL image. The face-map overlay needs this:
+# a segmentation mask is produced in crop space, and drawing it back on the photo means knowing
+# exactly which rectangle that crop was. Rotating (`aligned*`) regimes have no rectangle, so a
+# model served one of those simply gets no overlay rather than a misplaced one.
+def _rect_serve(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[_Rect]:
+    bx, by, bw, bh = box
+    return _clip_rect(img, bx - 0.25 * bw, by - 0.45 * bh, bx + 1.25 * bw, by + 1.20 * bh)
+
+
+def _rect_box(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[_Rect]:
+    bx, by, bw, bh = box
+    return _clip_rect(img, bx, by, bx + bw, by + bh)
+
+
+def _rect_sq(k: float):
+    def f(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[_Rect]:
+        bx, by, bw, bh = box
+        cx, cy, side = bx + bw / 2, by + bh / 2, k * max(bw, bh)
+        return _clip_rect(img, cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
+    return f
+
+
+def _rect_full(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[_Rect]:
+    h, w = img.shape[:2]
+    return (0, 0, w, h)
+
+
+def _slice(img: np.ndarray, r: Optional[_Rect]) -> Optional[np.ndarray]:
+    return None if r is None else img[r[1]:r[3], r[0]:r[2]]
 
 
 def _crop_full(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
@@ -177,20 +217,18 @@ def _crop_full(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional
 
 
 def _crop_serve(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
-    bx, by, bw, bh = box
-    return _clip_crop(img, bx - 0.25 * bw, by - 0.45 * bh, bx + 1.25 * bw, by + 1.20 * bh)
+    return _slice(img, _rect_serve(img, box, lm))
 
 
 def _crop_box(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
-    bx, by, bw, bh = box
-    return _clip_crop(img, bx, by, bx + bw, by + bh)
+    return _slice(img, _rect_box(img, box, lm))
 
 
 def _crop_sq(k: float):
+    rect = _rect_sq(k)
+
     def f(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
-        bx, by, bw, bh = box
-        cx, cy, side = bx + bw / 2, by + bh / 2, k * max(bw, bh)
-        return _clip_crop(img, cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
+        return _slice(img, rect(img, box, lm))
     return f
 
 
@@ -222,7 +260,57 @@ _CROP_REGIMES = {
     **{f"sq{k}": _crop_sq(k) for k in (1.0, 1.2, 1.4, 1.6)},
     **{f"aligned{k}": _crop_aligned(k) for k in (1.0, 1.2, 1.4)},
 }
+# Same keys minus the rotating regimes. Kept in step with _CROP_REGIMES by a test.
+_CROP_RECTS = {
+    "full": _rect_full,
+    "serve": _rect_serve,
+    "box": _rect_box,
+    **{f"sq{k}": _rect_sq(k) for k in (1.0, 1.2, 1.4, 1.6)},
+}
 DEFAULT_CROP_REGIME = "serve"
+
+
+# ----------------------------------------------------------------------------
+# Face-map overlay
+#
+# The two segmenters already produce per-pixel masks; until now the API threw them away and
+# kept only a percentage. These helpers turn a mask into a small PNG plus the rectangle of the
+# original photo it covers, so any client can draw it straight back on the face.
+#
+# Encoding: a 4-channel PNG, white RGB, the mask in alpha. The client tints it with its own
+# colour (canvas `source-in`), so colours are a UI decision, not baked into the API.
+# ----------------------------------------------------------------------------
+OVERLAY_MAX_SIDE = {"wrinkle": 768, "oily_seg": 512}
+
+
+def _overlay_png(mask: np.ndarray, out_w: int, out_h: int, boost: float = 1.0) -> str:
+    """mask: HxW float in [0,1] (model space) -> base64 data-URL PNG at out_w x out_h.
+
+    Downscaling uses area averaging, then `boost` lifts partial coverage so 1-2 px wrinkle
+    lines survive a 1024 -> 768 resize instead of vanishing under a hard threshold."""
+    import base64
+
+    m = cv2.resize(mask.astype(np.float32), (out_w, out_h), interpolation=cv2.INTER_AREA)
+    a = (np.clip(m * boost, 0.0, 1.0) * 255).astype(np.uint8)
+    bgra = np.dstack([np.full_like(a, 255)] * 3 + [a])
+    ok, buf = cv2.imencode(".png", bgra, [cv2.IMWRITE_PNG_COMPRESSION, 9])
+    if not ok:
+        raise ValueError("png encode failed")
+    return "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
+
+
+def _overlay_layer(layer_id: str, label: str, source: str, mask: np.ndarray, rect: _Rect,
+                   max_side: int, boost: float = 1.0, **extra) -> Dict:
+    x1, y1, x2, y2 = rect
+    cw, ch = x2 - x1, y2 - y1
+    s = min(1.0, max_side / float(max(cw, ch)))
+    ow, oh = max(1, int(round(cw * s))), max(1, int(round(ch * s)))
+    out = {"id": layer_id, "label": label, "source": source,
+           "bbox": [int(x1), int(y1), int(x2), int(y2)],
+           "size": [ow, oh],
+           "png": _overlay_png(mask, ow, oh, boost)}
+    out.update(extra)
+    return out
 
 
 def _read_age_meta(ckpt):
@@ -513,6 +601,20 @@ class SkinAnalyzer:
         crop = _CROP_REGIMES[regime](image_rgb, box, lm)
         return crop if crop is not None else image_rgb
 
+    def _rect_for(self, key: str, image_rgb: np.ndarray, box, lm) -> Optional[_Rect]:
+        """Where _crop_for's crop sits in the original image, for drawing masks back on it.
+        Mirrors _crop_for's fallbacks exactly (no face / degenerate crop -> whole image).
+        None for a rotating regime, whose crop is not a rectangle of the photo."""
+        full = (0, 0, image_rgb.shape[1], image_rgb.shape[0])
+        if box is None:
+            return full
+        regime = self.crop_regime.get(key, DEFAULT_CROP_REGIME)
+        fn = _CROP_RECTS.get(regime)
+        if fn is None:
+            return None
+        r = fn(image_rgb, box, lm)
+        return r if r is not None else full
+
     def _detect_and_crop_face(self, image_rgb: np.ndarray):
         """Compatibility shim for callers that want one default crop: (crop, found, box)."""
         box, lm = self._detect_face(image_rgb)
@@ -526,7 +628,7 @@ class SkinAnalyzer:
 
     # -- inference ----------------------------------------------------------
     @torch.no_grad()
-    def analyze(self, image_rgb: np.ndarray) -> Dict:
+    def analyze(self, image_rgb: np.ndarray, overlays: bool = True) -> Dict:
         if image_rgb.dtype != np.uint8:
             image_rgb = np.clip(image_rgb, 0, 255).astype(np.uint8)
         # Detect once; crop PER MODEL. Each model is fed the crop geometry its checkpoint
@@ -550,13 +652,67 @@ class SkinAnalyzer:
             r = self._classify("acne_severity", crop("acne_severity"), self.ACNE_GRADES)
             r["grade"] = r.pop("class_index")
             out["acne"] = r
+        masks: Dict[str, np.ndarray] = {}
         if "wrinkle" in self.models:
             out["wrinkle"] = self._wrinkle_from_seg(crop("wrinkle"))
+            masks["wrinkle"] = out["wrinkle"].pop("_mask")
         if "age" in self.models:
             out["age"] = self._estimate_age({k: crop(k) for k in ("age", "age_alt") if k in self.models})
         if "oily_seg" in self.models:
             out["oily_regions"] = self._segment(crop("oily_seg"))
+            masks["oily_seg"] = out["oily_regions"].pop("_mask")
+        if overlays:
+            out["overlays"] = self._build_overlays(image_rgb, face_box, face_lm, masks, out)
         return out
+
+    def _build_overlays(self, image_rgb: np.ndarray, box, lm, masks: Dict[str, np.ndarray],
+                        out: Dict) -> Dict:
+        """Masks -> drawable layers in original-image coordinates. Never fails the scan: an
+        overlay is a display aid, so any problem drops that layer and says why."""
+        h, w = image_rgb.shape[:2]
+        layers: List[Dict] = []
+        skipped: Dict[str, str] = {}
+        for key, mask in masks.items():
+            try:
+                rect = self._rect_for(key, image_rgb, box, lm)
+                if rect is None:
+                    skipped[key] = (f"crop regime {self.crop_regime.get(key)!r} rotates the face, "
+                                    "so its mask has no rectangle on the photo")
+                    continue
+                if key == "wrinkle":
+                    w_out = out.get("wrinkle") or {}
+                    layers.append(_overlay_layer(
+                        "wrinkle", "Lines", "wrinkle", mask, rect,
+                        OVERLAY_MAX_SIDE["wrinkle"], boost=2.5,
+                        percent=w_out.get("coverage_percent"), percent_of="crop",
+                        default_on=True))
+                elif key == "oily_seg":
+                    o = out.get("oily_regions") or {}
+                    areas = o.get("class_areas") or {}
+                    face = float(areas.get("t_zone", 0)) + float(areas.get("general_oily", 0))
+                    rest = round(float(areas.get("general_oily", 0)) / face * 100, 1) if face > 1e-6 else 0.0
+                    layers.append(_overlay_layer(
+                        "t_zone", "T-zone", "oily_seg", (mask == 1).astype(np.float32), rect,
+                        OVERLAY_MAX_SIDE["oily_seg"],
+                        percent=o.get("t_zone_percent_of_face"), percent_of="face",
+                        default_on=True))
+                    layers.append(_overlay_layer(
+                        "face_rest", "Rest of face", "oily_seg", (mask == 2).astype(np.float32),
+                        rect, OVERLAY_MAX_SIDE["oily_seg"],
+                        percent=rest, percent_of="face", default_on=False))
+            except Exception as e:  # pragma: no cover - defensive
+                skipped[key] = f"{type(e).__name__}: {e}"
+        return {
+            "image_size": [int(w), int(h)],
+            "layers": layers,
+            "skipped": skipped,
+            "no_map": ["skin_type", "acne"],
+            "no_map_reason": "Skin type and breakouts are whole-face grades from classifiers; "
+                             "they do not say where on the face, so they have no map.",
+            "how_to_draw": "Each layer's PNG holds the mask in its alpha channel. Draw it scaled "
+                           "into `bbox` ([x1, y1, x2, y2], pixels of the uploaded image after "
+                           "EXIF rotation) and tint it with any colour.",
+        }
 
     def _classify(self, key: str, img: np.ndarray, labels: List[str]) -> Dict:
         x = _preprocess(img, self.sizes[key]).to(self.device)
@@ -645,6 +801,8 @@ class SkinAnalyzer:
             # raw coverage into a percentile of the training distribution using them
             "_thresholds": [float(t) for t in thr],
             "method": "segmentation (Dice 0.63 @1024px, FFHQ-Wrinkle manual masks)",
+            # model-space binary mask; analyze() pops it into the face-map overlay
+            "_mask": mask.cpu().numpy().astype(np.float32),
         }
 
     def _segment(self, img: np.ndarray) -> Dict:
@@ -679,4 +837,6 @@ class SkinAnalyzer:
             "measures": "anatomical T-zone region (oil-prone by dermatological convention); "
                         "NOT a measurement of oil, sebum or shine",
             "for_skin_type_see": "skin_type",
+            # model-space class map (0 bg, 1 t_zone, 2 rest of face); popped by analyze()
+            "_mask": mask,
         }

@@ -264,6 +264,41 @@ Per-model card: `name`, `architecture`, `validation`, `label_provenance`, `limit
 `fairness` on `age`). For an About/Info screen. `missing_models` lists any that failed to
 load — normally empty.
 
+### `overlays` — the face map
+
+Where the two segmentation models found their regions, ready to draw on the user's photo.
+Breakouts and skin type are whole-face grades with no location, so they have no layer.
+
+```json
+"overlays": {
+  "image_size": [1080, 1440],
+  "layers": [
+    { "id": "wrinkle",   "label": "Lines",        "source": "wrinkle",
+      "bbox": [212, 160, 868, 1210], "size": [438, 700],
+      "png": "data:image/png;base64,...", "percent": 0.41, "percent_of": "crop", "default_on": true },
+    { "id": "t_zone",    "label": "T-zone",       "source": "oily_seg", "...": "...", "default_on": true },
+    { "id": "face_rest", "label": "Rest of face", "source": "oily_seg", "...": "...", "default_on": false }
+  ],
+  "skipped": {},
+  "no_map": ["skin_type", "acne"]
+}
+```
+
+How to draw it (the bundled test page does exactly this):
+
+1. Show the photo you uploaded. `image_size` is its `[width, height]` **after** EXIF rotation,
+   which the server now applies, so it matches what a browser or phone shows.
+2. For each layer, decode `png`: white pixels whose **alpha channel is the mask**. Tint it
+   (canvas: draw it, then `globalCompositeOperation = "source-in"` and fill your colour).
+3. Draw it scaled into `bbox` = `[x1, y1, x2, y2]` in `image_size` pixels, at partial
+   opacity. `size` is the PNG's own size (at most 768 px on its long side).
+
+`percent` is the layer's own number: line coverage of the face crop, or the region's share of
+facial skin. The T-zone layer is anatomy, not oil (see `t_zone` above). A layer whose model
+was served a rotating crop cannot be placed on the photo; it is left out and named in
+`skipped`. Overlays are part of the scan result only: they are never written to subject
+history or exports. They add about 10-40 KB to a result.
+
 ---
 
 ## Photo guidance to build into the capture screen

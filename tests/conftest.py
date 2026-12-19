@@ -23,6 +23,10 @@ import pytest
 from PIL import Image
 
 
+# a real 2x2 RGBA PNG, so a client test could decode it
+FAKE_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVQIHWP8DwQMQMD4HwgYgAAAV9UH+14vURUAAAAASUVORK5CYII="
+
+
 class FakeAnalyzer:
     """Mirrors the SkinAnalyzer surface serve/api.py touches, and the raw output shape
     serve/schema.normalise consumes (captured from the real thing)."""
@@ -64,6 +68,11 @@ class FakeAnalyzer:
                              "class_areas": {"background": 0.6, "t_zone": 0.12,
                                              "general_oily": 0.28},
                              "measures": "fake", "for_skin_type_see": "skin_type"},
+            "overlays": {"image_size": [w, h], "skipped": {}, "no_map": ["skin_type", "acne"],
+                         "layers": [{"id": "wrinkle", "label": "Lines", "source": "wrinkle",
+                                     "bbox": [0, 0, w, h], "size": [2, 2], "png": FAKE_PNG,
+                                     "percent": 0.45, "percent_of": "crop",
+                                     "default_on": True}]},
             "_loaded": list(self.loaded), "_missing": [], "_size": [h, w],
         }
 

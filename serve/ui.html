@@ -205,6 +205,24 @@ header{display:flex;align-items:center;gap:11px;margin-bottom:6px}
 .leg .k{flex:1;color:var(--text-2)}
 .leg .n{font-family:var(--mono);font-size:12px;color:var(--text-3)}
 
+/* ---------- face map overlay ---------- */
+.fm-stage{position:relative;border-radius:11px;overflow:hidden;background:#0b0d11;
+  touch-action:manipulation;-webkit-user-select:none;user-select:none}
+.fm-stage canvas{display:block;width:100%;height:auto}
+.fm-toggles{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.fm-tog{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 13px;border-radius:99px;
+  border:1px solid var(--border-strong);background:var(--surface);color:var(--text-2);font:inherit;
+  font-size:13.5px;font-weight:600;cursor:pointer;-webkit-tap-highlight-color:transparent;
+  transition:background .15s,color .15s,border-color .15s}
+.fm-tog .sw{width:12px;height:12px;border-radius:4px;flex:0 0 auto;opacity:.35}
+.fm-tog .n{font-family:var(--mono);font-size:11.5px;font-weight:500;color:var(--text-3)}
+.fm-tog[aria-pressed="true"]{background:var(--surface-3);color:var(--text);border-color:var(--text-3)}
+.fm-tog[aria-pressed="true"] .sw{opacity:1}
+.fm-ctl{display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap}
+.fm-ctl label{display:flex;align-items:center;gap:10px;flex:1 1 200px;font-size:12.5px;color:var(--text-2)}
+.fm-ctl input[type=range]{flex:1;min-height:44px;accent-color:var(--accent)}
+.fm-ctl .btn{width:auto;flex:0 0 auto;padding:0 16px;touch-action:none}
+
 footer{margin-top:26px;padding-top:16px;border-top:1px solid var(--border);
   font-size:11.5px;line-height:1.55;color:var(--text-3)}
 footer b{color:var(--text-2)}
@@ -762,6 +780,8 @@ footer b{color:var(--text-2)}
 
     /* model cards */
     var cards = [];
+    var fm = faceMapCard(d.overlays);
+    if (fm) cards.push(fm);
     if (d.skin_type) cards.push(cardSkin(d.skin_type));
     if (d.acne) cards.push(cardAcne(d.acne));
     if (d.age) cards.push(cardAge(d.age));
@@ -774,6 +794,7 @@ footer b{color:var(--text-2)}
     }
     if (!cards.length) cards.push('<div class="mcard"><p class="tiny muted">No model outputs in the response.</p></div>');
     $("models").innerHTML = cards.join("");
+    if (fm) drawFaceMap(d.overlays);
 
     $("latency").textContent = Math.round(ms) + " ms round trip";
     var total = loaded.length + missing.length;
@@ -941,7 +962,7 @@ footer b{color:var(--text-2)}
         : "";
     }
     var rows = numRow("T-zone share of all facial skin", m.t_zone_percent_of_face, "%") +
-               numRow("Facial skin share of the crop", m.face_area_percent_of_frame, "%");
+               numRow("Facial skin share of the crop", (m.face_area_percent_of_crop != null ? m.face_area_percent_of_crop : m.face_area_percent_of_frame), "%");
     var says = (typeof m.measures === "string" && m.measures) ? m.measures
              : (typeof m.note === "string" && m.note) ? m.note : "";
 
@@ -961,6 +982,164 @@ footer b{color:var(--text-2)}
   }
 
   setTab("upload");
+
+  /* ---------------- face map (mask overlay) ----------------
+     The two segmenters return their masks as PNGs (mask in the alpha channel) plus the
+     rectangle of the uploaded photo each one covers. We draw the photo, then tint each mask
+     with its own colour and draw it into its rectangle. Nothing is re-uploaded or stored. */
+  var FM_COLORS = { wrinkle: "#ff2d95", t_zone: "#22b8ff", face_rest: "#ffb020" };
+  var FM_STRENGTH = { wrinkle: 1.35, t_zone: 0.6, face_rest: 0.5 };
+  var fmState = null;
+
+  function fmLayers(ov) {
+    return (ov && typeof ov === "object" && Array.isArray(ov.layers))
+      ? ov.layers.filter(function (l) {
+          return l && typeof l.png === "string" && l.png.indexOf("data:image/png;base64,") === 0 &&
+                 Array.isArray(l.bbox) && l.bbox.length === 4;
+        })
+      : [];
+  }
+
+  function faceMapCard(ov) {
+    var layers = fmLayers(ov);
+    if (!layers.length || !state.url) return "";
+    var tog = layers.map(function (l) {
+      var on = l.default_on !== false;
+      var n = (typeof l.percent === "number" && isFinite(l.percent))
+        ? '<span class="n">' + num(l.percent, l.percent < 10 ? 2 : 1) + '%</span>' : "";
+      return '<button type="button" class="fm-tog" data-layer="' + esc(l.id) + '" aria-pressed="' + on + '">' +
+        '<span class="sw" style="background:' + (FM_COLORS[l.id] || "#9b8cff") + '"></span>' +
+        esc(l.label || pretty(l.id)) + n + '</button>';
+    }).join("");
+    var noMap = (ov && typeof ov.no_map_reason === "string") ? ov.no_map_reason : "";
+    return '<div class="mcard" id="fm-card">' + head("Face map", false) +
+      '<p class="tiny muted" style="margin:-4px 0 10px">Where the models found each region on your photo. ' +
+      'Tap a colour to show or hide it.</p>' +
+      '<div class="fm-stage"><canvas id="fm-canvas" role="img" aria-label="Your photo with the analysis regions drawn on it"></canvas></div>' +
+      '<div class="fm-toggles" id="fm-toggles">' + tog + '</div>' +
+      '<div class="fm-ctl">' +
+        '<label>Opacity <input type="range" id="fm-opacity" min="10" max="100" value="70" aria-label="Overlay opacity"></label>' +
+        '<button type="button" class="btn ghost small" id="fm-compare" aria-label="Hold to see the photo without the map">Hold to compare</button>' +
+      '</div>' +
+      '<p class="tiny muted" id="fm-note" style="margin-top:10px">Line percentages are of the face crop; region percentages are of facial skin.' +
+      (noMap ? ' ' + esc(noMap) : '') + '</p></div>';
+  }
+
+  function loadImg(src) {
+    return new Promise(function (res, rej) {
+      var im = new Image();
+      im.onload = function () { res(im); };
+      im.onerror = function () { rej(new Error("image failed to load")); };
+      im.src = src;
+    });
+  }
+
+  function tint(im, color) {
+    var c = document.createElement("canvas");
+    c.width = im.naturalWidth; c.height = im.naturalHeight;
+    var x = c.getContext("2d");
+    x.drawImage(im, 0, 0);
+    x.globalCompositeOperation = "source-in";
+    x.fillStyle = color;
+    x.fillRect(0, 0, c.width, c.height);
+    return c;
+  }
+
+  function drawFaceMap(ov) {
+    var layers = fmLayers(ov), myGen = gen, url = state.url;
+    var size = Array.isArray(ov.image_size) ? ov.image_size : null;
+    Promise.all([loadImg(url)].concat(layers.map(function (l) { return loadImg(l.png); })))
+      .then(function (ims) {
+        if (myGen !== gen || !$("fm-canvas")) return;
+        var photo = ims[0];
+        var W = size ? Number(size[0]) : photo.naturalWidth, H = size ? Number(size[1]) : photo.naturalHeight;
+        /* The browser shows the photo EXIF-rotated and so does the server. If the two still
+           disagree on shape, drawing would put every mask in the wrong place - say so instead. */
+        var sx = photo.naturalWidth / W, sy = photo.naturalHeight / H;
+        if (!(W > 0 && H > 0) || Math.abs(sx - sy) > 0.02 * Math.max(sx, sy)) {
+          $("fm-note").textContent = "This photo's orientation could not be matched to the analysis, so the map is not drawn.";
+          show($("fm-canvas").parentNode, false); show($("fm-toggles"), false);
+          return;
+        }
+        /* frame the face: the union of the layer rectangles, padded, clipped to the photo */
+        var x1 = W, y1 = H, x2 = 0, y2 = 0;
+        layers.forEach(function (l) {
+          x1 = Math.min(x1, l.bbox[0]); y1 = Math.min(y1, l.bbox[1]);
+          x2 = Math.max(x2, l.bbox[2]); y2 = Math.max(y2, l.bbox[3]);
+        });
+        var pad = 0.06 * Math.max(x2 - x1, y2 - y1);
+        var view = [Math.max(0, x1 - pad), Math.max(0, y1 - pad), Math.min(W, x2 + pad), Math.min(H, y2 + pad)];
+        fmState = {
+          photo: photo, s: sx, view: view,
+          layers: layers.map(function (l, i) {
+            return { id: l.id, bbox: l.bbox, tinted: tint(ims[i + 1], FM_COLORS[l.id] || "#9b8cff"),
+                     on: l.default_on !== false };
+          }),
+          opacity: 0.7, compare: false
+        };
+        wireFaceMap();
+        paintFaceMap();
+      })
+      .catch(function () {
+        if (myGen !== gen || !$("fm-note")) return;
+        $("fm-note").textContent = "The face map could not be drawn in this browser. The numbers below are unaffected.";
+      });
+  }
+
+  function paintFaceMap() {
+    var st = fmState, cv = $("fm-canvas");
+    if (!st || !cv) return;
+    var v = st.view, vw = v[2] - v[0], vh = v[3] - v[1];
+    var cssW = cv.parentNode.clientWidth || 600;
+    var dpr = Math.min(window.devicePixelRatio || 1, 3);
+    var outW = Math.max(1, Math.round(Math.min(cssW * dpr, vw * st.s)));
+    var k = outW / vw;                           /* original-image px -> canvas px */
+    cv.width = outW; cv.height = Math.max(1, Math.round(vh * k));
+    var ctx = cv.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(st.photo, v[0] * st.s, v[1] * st.s, vw * st.s, vh * st.s, 0, 0, cv.width, cv.height);
+    if (st.compare) return;
+    st.layers.forEach(function (l) {
+      if (!l.on) return;
+      ctx.globalAlpha = Math.min(1, st.opacity * (FM_STRENGTH[l.id] || 0.6));
+      ctx.drawImage(l.tinted, (l.bbox[0] - v[0]) * k, (l.bbox[1] - v[1]) * k,
+                    (l.bbox[2] - l.bbox[0]) * k, (l.bbox[3] - l.bbox[1]) * k);
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  function wireFaceMap() {
+    var box = $("fm-toggles");
+    Array.prototype.forEach.call(box.querySelectorAll(".fm-tog"), function (b) {
+      b.addEventListener("click", function () {
+        var id = b.getAttribute("data-layer");
+        fmState.layers.forEach(function (l) { if (l.id === id) l.on = !l.on; });
+        var on = fmState.layers.some(function (l) { return l.id === id && l.on; });
+        b.setAttribute("aria-pressed", String(on));
+        paintFaceMap();
+      });
+    });
+    $("fm-opacity").addEventListener("input", function (e) {
+      fmState.opacity = Number(e.target.value) / 100; paintFaceMap();
+    });
+    var cmp = $("fm-compare");
+    function hold(on) { if (fmState && fmState.compare !== on) { fmState.compare = on; paintFaceMap(); } }
+    cmp.addEventListener("pointerdown", function (e) { e.preventDefault(); hold(true); });
+    ["pointerup", "pointercancel", "pointerleave"].forEach(function (ev) {
+      cmp.addEventListener(ev, function () { hold(false); });
+    });
+    cmp.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    cmp.addEventListener("keydown", function (e) {
+      if (e.key === " " || e.key === "Enter") { e.preventDefault(); hold(true); }
+    });
+    cmp.addEventListener("keyup", function () { hold(false); });
+  }
+
+  var fmResize = null;
+  window.addEventListener("resize", function () {
+    clearTimeout(fmResize);
+    fmResize = setTimeout(paintFaceMap, 120);
+  });
 })();
 </script>
 </body>

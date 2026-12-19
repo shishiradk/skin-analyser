@@ -40,7 +40,7 @@ import numpy as np
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from PIL import Image
+from PIL import Image, ImageOps
 
 from serve import config, schema, security, store
 from serve.analyzer import SkinAnalyzer
@@ -157,6 +157,11 @@ def _decode(raw: bytes) -> np.ndarray:
         w, h = img.size
         if w * h > MAX_PIXELS:
             raise HTTPException(status_code=413, detail=f"Image too large: {w}x{h} pixels.")
+        # Apply the EXIF orientation tag. Phone cameras store portrait shots sideways plus a
+        # "rotate me" tag; browsers honour it when they show the photo, so without this the
+        # face-map overlay (drawn in these pixel coordinates) would land rotated on the
+        # picture the user sees - and the models would be fed a sideways face.
+        img = ImageOps.exif_transpose(img)
         return np.array(img.convert("RGB"))
     except HTTPException:
         raise

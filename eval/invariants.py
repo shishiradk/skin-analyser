@@ -201,7 +201,7 @@ class LocalBackend(Backend):
         self.name = f"local:{checkpoint_dir} loaded={','.join(self.a.loaded)}"
 
     def analyze(self, arr: np.ndarray) -> Dict[str, Any]:
-        return self.a.analyze(arr)
+        return self.a.analyze(arr, overlays=False)   # scores only; skip the PNG encoding
 
 
 class ApiBackend(Backend):

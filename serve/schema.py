@@ -327,6 +327,9 @@ def normalise(raw: Dict[str, Any]) -> Dict[str, Any]:
         "metrics": metrics,
         "models": {k: MODEL_CARD[k] for k in MODEL_CARD if any(m["id"] == k for m in metrics)},
         "missing_models": raw.get("_missing") or [],
+        # Face-map layers (mask PNG + where it sits on the photo) for the metrics that have a
+        # mask. Passed through untouched; never persisted to history (store._summary).
+        "overlays": raw.get("overlays"),
         "disclaimer": "Research demo. Not a medical device and not medical advice. "
                       "Cosmetic appearance signals only - no diagnosis is offered or implied.",
     }
