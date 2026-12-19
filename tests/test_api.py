@@ -84,7 +84,8 @@ def test_v2_submit_poll_ready_envelope(make_client):
     res = p["result"]
     assert res["schema_version"] == "2.0"
     ids = {m["id"]: m for m in res["metrics"]}
-    assert set(ids) == {"acne", "skin_type", "wrinkle", "age", "t_zone"}
+    assert set(ids) == {"acne", "skin_type", "wrinkle", "age", "t_zone",
+                        "skin_tone", "under_eye_darkness"}   # rule-based: tone + one ok beta check
     assert ids["age"]["type"] == "scalar" and ids["age"]["value"] == 31
     assert ids["acne"]["type"] == "severity" and ids["acne"]["grade_label"] == "moderate"
     assert "disclaimer" in res

@@ -809,6 +809,8 @@ footer b{color:var(--text-2)}
     if (d.age) cards.push(cardAge(d.age));
     if (d.wrinkle) cards.push(cardWrinkle(d.wrinkle));
     if (d.oily_regions) cards.push(cardRegions(d.oily_regions));
+    if (d.skin_tone) cards.push(cardTone(d.skin_tone));
+    if (d.beta && typeof d.beta === "object") cards.push(cardBeta(d.beta, d.not_measured));
     if (missing.length) {
       cards.push('<div class="mcard"><div class="mhead"><h3>Not loaded</h3></div>' +
         '<p class="tiny muted">These models were not present in this deployment and produced no output: <span class="mono">' +
@@ -960,6 +962,53 @@ footer b{color:var(--text-2)}
       'arbitrary cut points on a continuous measurement.</p></div>';
   }
 
+  /* ---------- rule-based: skin tone + beta checks (serve/concerns.py) ---------- */
+  function cardTone(t) {
+    if (!t || typeof t !== "object") return "";
+    if (t.status !== "ok") {
+      return '<div class="mcard">' + head("Skin tone", false) +
+        '<p class="tiny muted">Not measured on this photo: ' + esc(t.reason || "unknown reason") + '.</p></div>';
+    }
+    var low = t.reliability === "low";
+    var r = Array.isArray(t.range_degrees) ? t.range_degrees : null;
+    var reasons = Array.isArray(t.reliability_reasons) ? t.reliability_reasons : [];
+    return '<div class="mcard">' + head("Skin tone", low) +
+      '<div class="kv"><span class="k">Tone in this photo</span><span class="v">' + esc(t.category || "—") + '</span></div>' +
+      '<div class="kv"><span class="k">ITA angle</span><span class="v">' + num(t.ita_degrees, 0) + '°' +
+      (r ? ' <span class="muted">(regions ' + num(r[0], 0) + '° to ' + num(r[1], 0) + '°)</span>' : '') + '</span></div>' +
+      (low ? '<p class="note flag">Less reliable on this photo because ' + esc(reasons.join("; ")) + '.</p>' : '') +
+      '<p class="note">' + esc(t.note || "") + ' No model: this is standard colour maths (ITA) on your cheek and chin skin.</p></div>';
+  }
+
+  var BETA_NAMES = { under_eye_darkness: "Under-eye darkness", dark_spots: "Spots", redness: "Redness", pores: "Pores" };
+  function betaValue(k, b) {
+    if (k === "under_eye_darkness") return b.darker_by_L >= 0
+      ? num(b.darker_by_L, 1) + " L* darker than the cheeks"
+      : num(-b.darker_by_L, 1) + " L* lighter than the cheeks";
+    if (k === "dark_spots") return b.count + (b.count === 1 ? " spot" : " spots");
+    if (k === "redness") return num(b.redder_area_percent, 1) + "% of skin redder than average";
+    if (k === "pores") return num(b.visible_per_cm2, 0) + " visible per cm²";
+    return "";
+  }
+  function cardBeta(beta, notMeasured) {
+    var rows = Object.keys(BETA_NAMES).filter(function (k) { return beta[k]; }).map(function (k) {
+      var b = beta[k];
+      if (b.status !== "ok") {
+        return '<li><div class="chk-top"><span class="lbl">' + BETA_NAMES[k] + '</span><span class="val">not measured</span></div>' +
+          '<p class="hint"><span></span>' + esc(b.reason || "") + '</p></li>';
+      }
+      var rr = (b.reliability === "low" && Array.isArray(b.reliability_reasons) && b.reliability_reasons.length)
+        ? '<p class="hint"><span></span>Less reliable here: ' + esc(b.reliability_reasons.join("; ")) + '.</p>' : '';
+      return '<li><div class="chk-top"><span class="lbl">' + BETA_NAMES[k] + '</span><span class="val">' + esc(b.display || "") + '</span></div>' +
+        '<p class="tiny muted" style="margin-top:3px">' + esc(betaValue(k, b)) + '. ' + esc(b.limits || "") + '</p>' + rr + '</li>';
+    }).join("");
+    var nm = (notMeasured && notMeasured.puffiness) ? '<p class="tiny muted" style="margin-top:8px"><b>Puffiness</b> is not measured: ' + esc(notMeasured.puffiness) + '</p>' : '';
+    return '<div class="mcard" id="beta-card"><div class="mhead"><h3>Beta checks</h3><span class="chip">beta · not validated</span></div>' +
+      '<p class="tiny muted" style="margin:-4px 0 10px">Simple measurements of this photo, with no trained model and no ' +
+      'check yet against graded photos. Use them to compare your own scans taken with the same phone and light, ' +
+      'not to compare with other people.</p><ul class="checks">' + rows + '</ul>' + nm + '</div>';
+  }
+
   function cardRegions(m) {
     var a = m.class_areas || {};
     var LABELS = { background: "Background / non-skin", t_zone: "T-zone (forehead + nose)", general_oily: "Other facial skin" };
@@ -1009,8 +1058,10 @@ footer b{color:var(--text-2)}
      The two segmenters return their masks as PNGs (mask in the alpha channel) plus the
      rectangle of the uploaded photo each one covers. We draw the photo, then tint each mask
      with its own colour and draw it into its rectangle. Nothing is re-uploaded or stored. */
-  var FM_COLORS = { wrinkle: "#ff2d95", t_zone: "#22b8ff", face_rest: "#ffb020" };
-  var FM_STRENGTH = { wrinkle: 1.35, t_zone: 0.6, face_rest: 0.5 };
+  var FM_COLORS = { wrinkle: "#ff2d95", t_zone: "#22b8ff", face_rest: "#ffb020",
+                    under_eye: "#9b5cff", dark_spots: "#ff7a00", redness: "#ff3b30", pores: "#00d1b2" };
+  var FM_STRENGTH = { wrinkle: 1.35, t_zone: 0.6, face_rest: 0.5,
+                      under_eye: 0.9, dark_spots: 1.3, redness: 0.8, pores: 1.3 };
   var fmState = null;
 
   function fmLayers(ov) {
@@ -1033,6 +1084,7 @@ footer b{color:var(--text-2)}
         '<span class="sw" style="background:' + (FM_COLORS[l.id] || "#9b8cff") + '"></span>' +
         esc(l.label || pretty(l.id)) + n + '</button>';
     }).join("");
+    var anyBeta = layers.some(function (l) { return l.beta; });
     var noMap = (ov && typeof ov.no_map_reason === "string") ? ov.no_map_reason : "";
     return '<div class="mcard" id="fm-card">' + head("Face map", false) +
       '<p class="tiny muted" style="margin:-4px 0 10px">Where the models found each region on your photo. ' +
@@ -1044,7 +1096,9 @@ footer b{color:var(--text-2)}
         '<button type="button" class="btn ghost small" id="fm-compare" aria-label="Hold to see the photo without the map">Hold to compare</button>' +
       '</div>' +
       '<p class="tiny muted" id="fm-note" style="margin-top:10px">Line percentages are of the face crop; region percentages are of facial skin.' +
-      (noMap ? ' ' + esc(noMap) : '') + '</p></div>';
+      (noMap ? ' ' + esc(noMap) : '') +
+      (anyBeta ? ' Layers marked (beta) are simple measurements that have not been checked against graded photos; they start hidden.' : '') +
+      '</p></div>';
   }
 
   function loadImg(src) {

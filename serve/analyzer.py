@@ -51,8 +51,14 @@ import torch.nn.functional as F
 
 try:                      # package import (uvicorn serve.api:app)
     from . import quality
+    from . import concerns
 except ImportError:       # flat/script import
     import quality
+    import concerns
+
+# Rule-based skin tone + beta checks (serve/concerns.py). On by default; BETA_CONCERNS=0 turns
+# them off (the models are unaffected).
+BETA_CONCERNS = os.environ.get("BETA_CONCERNS", "1").lower() not in ("0", "false", "no")
 
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
@@ -771,13 +777,44 @@ class SkinAnalyzer:
             out["oily_regions"] = self._segment(crop("oily_seg"))
             masks["oily_seg"] = out["oily_regions"].pop("_mask")
             lap("oily_seg")
+        concern_layers: List[Dict] = []
+        if BETA_CONCERNS:
+            # Rule-based, no weights: skin tone (ITA) + the beta checks. See serve/concerns.py.
+            skin = self._face_skin_mask(image_rgb, face_box, face_lm, masks)
+            c = concerns.measure(image_rgb, face_lm, out["image_quality"], face_skin_mask=skin,
+                                 overlays=overlays)
+            out["skin_tone"] = c["skin_tone"]
+            out["beta"] = c["beta"]
+            out["not_measured"] = c.get("not_measured", {})
+            concern_layers = c.get("layers", [])
+            lap("concerns")
         if overlays:
             out["overlays"] = self._build_overlays(image_rgb, face_box, face_lm, masks, out)
+            out["overlays"]["layers"].extend(concern_layers)
             lap("overlays")
         timing["total"] = round(sum(timing.values()), 1)
         out["_timing_ms"] = timing
         out["_threads"] = torch.get_num_threads()
         return out
+
+    def _face_skin_mask(self, image_rgb: np.ndarray, box, lm, masks: Dict[str, np.ndarray]):
+        """Face pixels (t-zone + rest of face) from the region segmenter, in photo pixels, so
+        the colour measurements skip hair and background. None when that model is absent or
+        its crop rotates - concerns.py then relies on its colour rule alone."""
+        m = masks.get("oily_seg")
+        if m is None:
+            return None
+        try:
+            rect = self._rect_for("oily_seg", image_rgb, box, lm)
+            if rect is None:
+                return None
+            x1, y1, x2, y2 = rect
+            full = np.zeros(image_rgb.shape[:2], np.uint8)
+            full[y1:y2, x1:x2] = cv2.resize((m > 0).astype(np.uint8), (x2 - x1, y2 - y1),
+                                            interpolation=cv2.INTER_NEAREST)
+            return full if full.any() else None
+        except Exception:  # pragma: no cover - defensive
+            return None
 
     def _build_overlays(self, image_rgb: np.ndarray, box, lm, masks: Dict[str, np.ndarray],
                         out: Dict) -> Dict:

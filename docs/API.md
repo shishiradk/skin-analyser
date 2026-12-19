@@ -393,6 +393,15 @@ history or exports. They add about 10-40 KB to a result.
 
 ---
 
+## Skin tone and beta checks
+
+Rule-based, no model. The raw result has `skin_tone` (`ita_degrees`, `category`,
+`range_degrees`, `reliability`) and `beta` with `under_eye_darkness`, `dark_spots`, `redness`,
+`pores`; each is either `status: "ok"` with its value, or `status: "abstained"` with a `reason`.
+The v2 envelope adds a `skin_tone` metric (type `scalar`) and one metric of type `beta` per check
+that ran, all with `validated: false`, plus `abstained`. Show beta values with a beta label and
+never as a grade. Details and how reliable each one is: `docs/NEW-CONCERNS.md`.
+
 ## Photo guidance to build into the capture screen
 
 The quality checks fail for predictable reasons. Prevent them before upload:

@@ -138,6 +138,8 @@ def _summary(result: Dict[str, Any]) -> Dict[str, Any]:
             out["metrics"][mid] = {"label": m.get("label"), "confidence": m.get("confidence")}
         elif m.get("type") == "scalar":
             out["metrics"][mid] = {"value": m.get("value"), "unit": m.get("unit")}
+        elif m.get("type") == "beta":
+            out["metrics"][mid] = {"value": m.get("value"), "unit": m.get("unit"), "beta": True}
         elif m.get("type") == "region":
             out["metrics"][mid] = {"t_zone_percent_of_face": m.get("t_zone_percent_of_face")}
     return out

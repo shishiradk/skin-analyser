@@ -1,0 +1,52 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Under-eye photo study: consent</title>
+<style>
+body{font:16px/1.55 system-ui,sans-serif;max-width:640px;margin:0 auto;padding:18px;color:#1d2330}
+h1{font-size:22px}.box{border:1px solid #d6dbe4;border-radius:12px;padding:14px;margin:14px 0;background:#fafbfd}
+label{display:flex;gap:10px;align-items:flex-start;margin:10px 0}input[type=checkbox]{width:22px;height:22px;flex:0 0 auto;margin-top:2px}
+select,input[type=text]{font:inherit;padding:8px;border-radius:8px;border:1px solid #c5ccd8;width:100%}
+button{font:inherit;font-weight:600;padding:13px 18px;border-radius:10px;border:0;background:#2b6cff;color:#fff;width:100%;margin-top:10px}
+button:disabled{background:#9db5f0}.muted{color:#5b6475;font-size:14px}#text h1{font-size:19px}
+</style></head><body>
+<div id="text"></div>
+<p class="muted">Consent version {{VERSION}}</p>
+<div class="box">
+  <label><input type="checkbox" id="adult"> <span>I am 18 years old or older.</span></label>
+  <label><input type="checkbox" id="c1"> <span>I have read the text above and agree to give my photos for this study.</span></label>
+  <label><input type="checkbox" id="c2"> <span>I agree that my photos are used to train and test the under-eye model.</span></label>
+  <label><input type="checkbox" id="c3"> <span>Optional: you may show my photo as an example in reports about this project.</span></label>
+</div>
+<div class="box">
+  <p class="muted" style="margin-top:0">Optional questions. Leave any of them blank.</p>
+  <p>Age band<br><select id="age"><option value=""></option><option>18-24</option><option>25-34</option><option>35-44</option><option>45-54</option><option>55-64</option><option>65+</option></select></p>
+  <p>Sex<br><select id="sex"><option value=""></option><option>female</option><option>male</option><option>other</option><option>prefer not to say</option></select></p>
+  <p>Skin tone, your own choice on the Monk scale (1 lightest to 10 darkest)<br><select id="monk"><option value=""></option>
+  <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select></p>
+  <p>Any makeup or concealer under your eyes right now?<br><select id="mk"><option value=""></option><option>no</option><option>yes</option></select></p>
+</div>
+<button id="go" disabled>Continue to photos</button>
+<div class="box"><p style="margin:0">Already took part and want your photos deleted?</p>
+<input type="text" id="code" placeholder="Your deletion code"><button id="del" style="background:#c0392b">Delete my photos</button><p id="delmsg" class="muted"></p></div>
+<script>
+var T = {{CONSENT_TEXT}};
+function md(s){return s.split(/\n\n+/).map(function(p){
+  p=p.replace(/[&<>]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;"}[c]}).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>");
+  if(/^# /.test(p)) return "<h1>"+p.slice(2)+"</h1>"; if(p==="---") return "<hr>"; return "<p>"+p+"</p>";}).join("");}
+document.getElementById("text").innerHTML = md(T);
+var req=["adult","c1","c2"].map(function(i){return document.getElementById(i)});
+req.forEach(function(b){b.addEventListener("change",function(){document.getElementById("go").disabled=!req.every(function(x){return x.checked})})});
+document.getElementById("go").onclick=function(){
+  var v=function(i){return document.getElementById(i).value};
+  fetch("/api/consent",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+    adult:req[0].checked,agree_collection:req[1].checked,agree_training:req[2].checked,
+    agree_show_examples:document.getElementById("c3").checked,age_band:v("age"),sex:v("sex"),
+    self_tone_monk:v("monk"),makeup_under_eyes:v("mk")})}).then(function(r){return r.json()}).then(function(j){
+      if(!j.participant_id){alert(j.detail||"Error");return;}
+      sessionStorage.setItem("pid",j.participant_id);sessionStorage.setItem("code",j.deletion_code);
+      location.href="/capture";});
+};
+document.getElementById("del").onclick=function(){
+  fetch("/api/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({deletion_code:document.getElementById("code").value})})
+  .then(function(r){return r.json()}).then(function(j){document.getElementById("delmsg").textContent=j.deleted?("Deleted "+j.photos_removed+" photo(s)."):(j.detail||"Not found.")});
+};
+</script></body></html>

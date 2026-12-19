@@ -126,6 +126,70 @@ MODEL_CARD: Dict[str, Dict[str, str]] = {
 }
 
 
+# Rule-based measurements (serve/concerns.py): no trained weights and no labels behind them.
+# `validation` says only what HAS been checked; reports/new_concerns_synthetic.json holds it.
+RULE_CARD: Dict[str, Dict[str, str]] = {
+    "skin_tone": {
+        "name": "Skin tone",
+        "architecture": "No model. Individual Typology Angle (ITA) from the median CIELAB colour of "
+                        "cheek and chin skin, found with the face landmarks",
+        "validation": "Colour maths matches textbook CIELAB values. On synthetic faces ITA is "
+                      "recovered within ~1.5 deg. Lighting moves it a lot: a 0.7x exposure moved ITA "
+                      "by 10-23 deg and a warm/cool white-balance shift by 3-11 deg "
+                      "(eval/validate_concerns_synthetic.py). Not compared with measured skin colour.",
+        "label_provenance": "NONE - standard colorimetry, no labels",
+        "limits": "Describes the colour of skin in this photo, not a Fitzpatrick type. Compare "
+                  "only scans taken in the same daylight. `reliability` turns 'low' when the light is "
+                  "tinted, too dark/bright, uneven, or the face regions disagree.",
+    },
+    "under_eye_darkness": {
+        "name": "Under-eye darkness (beta)",
+        "architecture": "No model. Lightness (L*) of the skin just under each eye minus the cheek "
+                        "below it; abstains on uneven light or a turned head",
+        "validation": "Recovers an injected under-eye darkening with slope 0.98 (R^2 ~1.0) on "
+                      "synthetic faces and on the one real test photo, and holds within 0.3 L* under "
+                      "exposure / white-balance changes. "
+                      "NOT checked against human dark-circle grades; ROADMAP 2.1 found an absolute "
+                      "version of this measure explained ~6% of one annotator's grades.",
+        "label_provenance": "NONE - relative colour measurement",
+        "limits": "Shadow and pigment look the same to it. It does not measure puffiness.",
+    },
+    "dark_spots": {
+        "name": "Spots (beta)",
+        "architecture": "No model. Compact 1.5-12 mm patches darker than the surrounding skin",
+        "validation": "On synthetic faces finds 87-93% of injected spots at 6 L* contrast and "
+                      "93-100% at 10+, with no false detections. On the one real test photo it found "
+                      "40% at 6 L*, 67% at 10 and 100% at 16, with 0-2 false detections. NOT checked "
+                      "against human grades.",
+        "label_provenance": "NONE - rule-based detection",
+        "limits": "Moles and freckles count. Creases, stubble and makeup confuse it.",
+    },
+    "redness": {
+        "name": "Redness (beta)",
+        "architecture": "No model. Share of skin whose a* (red-green) is more than 4.6 above the "
+                        "face's own average",
+        "validation": "On synthetic faces an injected a*+10 patch covering 17.5% of the measured "
+                      "skin reads as 17.8%, unchanged by a warm white-balance shift; on the real "
+                      "test photo 23% against a true 26%. a*+3 is below its threshold. NOT checked "
+                      "against human grades; ROADMAP 2.3 found an ABSOLUTE a* index worse than a "
+                      "constant, which is why this one is relative.",
+        "label_provenance": "NONE - relative colour measurement",
+        "limits": "Evenly red skin reads as even. Under-reports on darker skin, where redness "
+                  "has less colour contrast.",
+    },
+    "pores": {
+        "name": "Pores (beta)",
+        "architecture": "No model. Count of small dark pits on the nose and cheeks per cm^2; "
+                        "needs >= 260 px between the eyes",
+        "validation": "Count rises linearly with injected pit density (slope ~0.75, R^2 > 0.99) "
+                      "but reads 4-8 /cm^2 on pore-free synthetic skin (noise + JPEG). NOT checked "
+                      "against human grades.",
+        "label_provenance": "NONE - rule-based detection",
+        "limits": "Measures the camera as much as the skin. Same phone, distance and light only.",
+    },
+}
+
+
 # Per-decade MAE measured on the held-out split by notebooks/08-age-fairness-audit.ipynb.
 # Reporting the global 4.23y for every face overstates precision for a 25-year-old and
 # understates it badly for a 70-year-old, so uncertainty is conditioned on the prediction.
@@ -325,12 +389,52 @@ def normalise(raw: Dict[str, Any]) -> Dict[str, Any]:
             basis="anatomical region segmentation; area shares are of the detected FACE CROP",
         ))
 
+    # -- skin tone: rule-based descriptor -------------------------------------
+    t = raw.get("skin_tone")
+    if isinstance(t, dict) and t.get("status") == "ok":
+        metrics.append(_metric(
+            "skin_tone", "scalar",
+            value=t.get("ita_degrees"),
+            unit="degrees ITA",
+            category=t.get("category"),
+            range_degrees=t.get("range_degrees"),
+            reliability=t.get("reliability"),
+            reliability_reasons=t.get("reliability_reasons") or [],
+            validated=False,
+            basis="Individual Typology Angle of cheek and chin skin in this photo; " + str(t.get("scale", "")),
+        ))
+
+    # -- beta: rule-based, unvalidated -------------------------------------------
+    beta = raw.get("beta") if isinstance(raw.get("beta"), dict) else {}
+    beta_value = {"under_eye_darkness": ("darker_by_L", "L* units darker than the cheek"),
+                  "dark_spots": ("count", "spots"),
+                  "redness": ("redder_area_percent", "% of skin redder than face average"),
+                  "pores": ("visible_per_cm2", "visible pits per cm2")}
+    for mid, (key, unit) in beta_value.items():
+        b = beta.get(mid)
+        if isinstance(b, dict) and b.get("status") == "ok":
+            metrics.append(_metric(
+                mid, "beta",
+                value=b.get(key),
+                unit=unit,
+                display=b.get("display"),
+                validated=False,
+                measures=b.get("measures"),
+                limits=b.get("limits"),
+                basis="rule-based measurement of this photo; no labels, no severity grade",
+            ))
+
     env = {
         "schema_version": SCHEMA_VERSION,
         "face_detected": raw.get("face_detected"),
         "image_quality": raw.get("image_quality"),
         "metrics": metrics,
-        "models": {k: MODEL_CARD[k] for k in MODEL_CARD if any(m["id"] == k for m in metrics)},
+        "models": {k: card for k, card in {**MODEL_CARD, **RULE_CARD}.items()
+                   if any(m["id"] == k for m in metrics)},
+        # beta checks that could not run on this photo, and why (e.g. "face too small")
+        "abstained": {k: v.get("reason") for k, v in
+                      {**beta, **({"skin_tone": raw["skin_tone"]} if isinstance(raw.get("skin_tone"), dict) else {})}.items()
+                      if isinstance(v, dict) and v.get("status") == "abstained"},
         "missing_models": raw.get("_missing") or [],
         # Face-map layers (mask PNG + where it sits on the photo) for the metrics that have a
         # mask. Passed through untouched; never persisted to history (store._summary).
@@ -368,13 +472,15 @@ def catalogue() -> Dict[str, Any]:
             }
             for mid, card in MODEL_CARD.items()
         ],
-        "not_measured": [
-            "pigmentation / dark spots", "redness / erythema", "pores", "dark circles",
-            "hydration", "sagging", "skin tone / Fitzpatrick",
+        "rule_based": [
+            {"id": mid, "type": "scalar" if mid == "skin_tone" else "beta", **card}
+            for mid, card in RULE_CARD.items()
         ],
+        "not_measured": ["puffiness / eye bags", "hydration / moisture", "radiance", "sagging",
+                         "Fitzpatrick phototype"],
         "not_measured_reason": "No public dataset with real human labels was found for these "
-                               "(see ROADMAP.md section 2). Building them from invented proxy "
-                               "labels was tried once in this project and produced a model that "
-                               "scored well against its own labeller and near-chance on real "
-                               "faces, so it is not done again.",
+                               "(see ROADMAP.md section 2), and no photo measurement stands in for "
+                               "them. Puffiness is the next one to build once consented, graded "
+                               "photos exist (docs/DATA-COLLECTION.md). The rule-based items above "
+                               "are measurements, not trained models; the beta ones are unvalidated.",
     }

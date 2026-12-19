@@ -113,6 +113,17 @@ in §2.2 and §2.4 the fallback was costed and specified but **never built** —
 on the absence of labels, not on a measurement. Those numbers are **internal pilot measurements from
 this research session, never published results**, and must always be attributed as such.
 
+> **Update 2026-12-19 (owner's decision).** The project owner asked for these concerns in the
+> app anyway. They now ship as **beta, within-face RELATIVE measurements** (`serve/concerns.py`,
+> `docs/NEW-CONCERNS.md`): under-eye darkness, spots, redness and pores, plus ITA skin tone
+> (§3.6). The verdicts below are NOT reversed: none of them is a trained model or a severity
+> grade, each says `validated: false`, and none feeds recommendations. They differ from what was
+> rejected in one way that matters: §2.1 and §2.3 tested ABSOLUTE indices across photos, which
+> white balance and exposure dominate; these compare regions of the same face in the same photo.
+> Whether that is enough is decided by `eval/probe_new_concerns.py` against the killa92 grades,
+> with kill criteria written before it is run. Puffiness is not built. A consent-based
+> collection kit (`collect/`, `docs/DATA-COLLECTION.md`) is the route to real labels.
+
 ### 2.1 Dark circles / periorbital hyperpigmentation — NOT RECOMMENDED
 
 **Searched.** `periorbital`, `eye bags puffy`, `under eye dark circle detection`,
