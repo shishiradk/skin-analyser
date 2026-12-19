@@ -48,6 +48,12 @@ promote at Spearman rho >= 0.35 with CI lower bound > 0.15, beating every camera
 at least half the photos; remove below rho 0.15. killa92 photos are 640x640, so pores will
 abstain there. Change `STATUS` in `serve/concerns.py` only after a pass.
 
+## Training real models
+
+`docs/TRAINING-PLAN.md` is the plan for replacing the beta checks with trained, per-skin-tone
+validated models for a global audience; `docs/DATA-COLLECTION.md` is the collection how-to;
+`eval/per_tone_report.py` is the per-tone gate a trained model must pass.
+
 ## API
 
 `/analyze` (v1, and `/v2/scans/{id}?format=raw`) gains `skin_tone`, `beta` and `not_measured`.

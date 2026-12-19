@@ -1,5 +1,7 @@
 """
-Consent-based photo collection and labelling for under-eye dark circles and puffiness.
+Consent-based photo collection and grading for the face concerns we cannot yet measure well:
+under-eye dark circles, puffiness / eye bags, spots, redness and pores. Built for a GLOBAL
+participant pool (every skin tone, age, sex and region), with South Asia as one region of many.
 
 Run it on YOUR machine or a private server, never on the public Space:
 
@@ -15,12 +17,15 @@ Run it on YOUR machine or a private server, never on the public Space:
 Everything is stored under COLLECT_DATA_DIR (default ./collect_data, git-ignored):
     participants.jsonl   one consent record per person (no name, no email, no phone)
     photos.jsonl         one row per accepted photo (quality score, pose, size)
-    labels.jsonl         one row per rater grade
+    labels.jsonl         one row per rater grade (five attributes, 0-4 each)
     deletions.jsonl      participant ids that were deleted (ids only)
     images/              JPEGs re-encoded WITHOUT EXIF (no GPS, no device tags)
 
-docs/DATA-COLLECTION.md is the guide: consent wording, capture protocol, grading scale, how
-many photos, and how to check rater agreement before training anything.
+docs/DATA-COLLECTION.md is the guide (consent, capture, quotas, grading, agreement) and
+docs/TRAINING-PLAN.md the plan for turning the graded photos into models.
+
+Consent text per language: collect/consent_<lang>.md (consent_en.md is the template). The
+page lists every file present and opens ?lang=xx.
 """
 from __future__ import annotations
 
@@ -53,6 +58,7 @@ ADMIN_TOKEN = os.environ.get("COLLECT_ADMIN_TOKEN", "")
 HERE = Path(__file__).resolve().parent
 YUNET = HERE.parent / "models" / "yunet.onnx"
 
+# Five attributes, each 0-4. "eye" ones are graded on the eye strip, "face" ones on the face.
 GRADES = {
     "dark_circles": ["0 none: under-eye same colour as cheek",
                      "1 faint: slightly darker, only noticed when looking for it",
@@ -64,7 +70,40 @@ GRADES = {
                   "2 mild: visible bulge under the lower lid",
                   "3 moderate: clear bag with a shadow line below it",
                   "4 marked: large bag, deep fold"],
+    "dark_spots": ["0 none: even colour, no distinct darker spots",
+                   "1 faint: 1-3 small spots, only seen when looking for them",
+                   "2 mild: several spots visible at normal distance",
+                   "3 moderate: many spots or a few large patches",
+                   "4 marked: widespread spots or large patches over cheeks or forehead"],
+    "redness": ["0 none: no area redder than the rest of the face",
+                "1 faint: slight pink or red tint in one small area",
+                "2 mild: clear redness on the nose or the centre of the cheeks",
+                "3 moderate: redness over most of both cheeks or the nose",
+                "4 marked: strong redness over much of the face"],
+    "pores": ["0 not visible at this distance",
+              "1 faint: visible on the nose only",
+              "2 mild: visible on the nose and inner cheeks",
+              "3 moderate: clearly visible on nose and cheeks",
+              "4 marked: large pores across the cheeks"],
 }
+EYE_ATTRS = ("dark_circles", "puffiness")
+FACE_ATTRS = ("dark_spots", "redness", "pores")
+LANG_RE = r"^[a-z]{2,3}(-[A-Za-z]{2,4})?$"
+
+# Optional questions on the consent page. Nothing here identifies a person on its own; region
+# and skin tone are needed to check the model works equally well for everyone.
+SELF_REPORTED = ("age_band", "sex", "self_tone_monk", "sun_reaction", "region", "country",
+                 "makeup_today", "colour_card")
+# Sun reaction is the Fitzpatrick questionnaire's core question; it maps to type I-VI.
+SUN_REACTION_TO_FITZPATRICK = {
+    "always burns, never tans": "I", "usually burns, tans a little": "II",
+    "sometimes burns, tans gradually": "III", "rarely burns, tans easily": "IV",
+    "very rarely burns, tans very easily": "V", "never burns": "VI",
+}
+REGIONS = ["South Asia", "East Asia", "Southeast Asia", "Central Asia", "Middle East & North Africa",
+           "Sub-Saharan Africa", "Europe", "North America", "Latin America & Caribbean", "Oceania"]
+# Quota targets per group, used by /api/stats to show what is still missing (docs/DATA-COLLECTION.md).
+MONK_GROUPS = {"1-3": (1, 3), "4-5": (4, 5), "6-7": (6, 7), "8-10": (8, 10)}
 
 _lock = threading.Lock()
 _det = None
@@ -178,6 +217,18 @@ def eye_strip(img: np.ndarray, lm: np.ndarray, width: int = 900) -> np.ndarray:
     return cv2.resize(strip, (width, int(strip.shape[0] * s)), interpolation=cv2.INTER_AREA)
 
 
+def face_crop(img: np.ndarray, lm: np.ndarray, width: int = 900) -> np.ndarray:
+    """Forehead to chin, levelled, at a fixed scale: for grading spots, redness and pores."""
+    M, _ = C.align(lm, scale=2.0)
+    canon = cv2.warpAffine(img, M, (1024, 1024), flags=cv2.INTER_AREA, borderValue=(0, 0, 0))
+    u, ey = C.U * 2, C.EYE_Y * 2
+    x1, x2 = int(512 - 1.25 * u), int(512 + 1.25 * u)
+    y1, y2 = int(ey - 1.05 * u), int(ey + 1.85 * u)
+    crop = canon[max(0, y1):y2, max(0, x1):x2]
+    s = width / float(crop.shape[1])
+    return cv2.resize(crop, (width, int(crop.shape[0] * s)), interpolation=cv2.INTER_AREA)
+
+
 app = FastAPI(title="Skin Analyser - consented photo collection", docs_url=None, redoc_url=None)
 
 
@@ -185,13 +236,21 @@ def _page(name: str) -> str:
     return (HERE / "pages" / name).read_text(encoding="utf-8")
 
 
+def consent_languages() -> List[str]:
+    import re
+    return sorted(p.stem.split("_", 1)[1] for p in HERE.glob("consent_*.md")
+                  if re.match(LANG_RE, p.stem.split("_", 1)[1]))
+
+
 @app.get("/", response_class=HTMLResponse)
-def consent_page():
+def consent_page(lang: str = "en"):
+    langs = consent_languages()
+    if lang not in langs:
+        lang = "en"
+    text = (HERE / f"consent_{lang}.md").read_text(encoding="utf-8")
     body = _page("consent.html")
-    ne = HERE / "consent_ne.md"
-    en = (HERE / "consent_en.md").read_text(encoding="utf-8")
-    text = en + ("\n\n---\n\n" + ne.read_text(encoding="utf-8") if ne.exists() else "")
-    return body.replace("{{CONSENT_TEXT}}", json.dumps(text)).replace("{{VERSION}}", CONSENT_VERSION)
+    return (body.replace("{{CONSENT_TEXT}}", json.dumps(text)).replace("{{VERSION}}", CONSENT_VERSION)
+            .replace("{{LANG}}", json.dumps(lang)).replace("{{LANGS}}", json.dumps(langs)))
 
 
 @app.get("/capture", response_class=HTMLResponse)
@@ -213,10 +272,10 @@ async def consent(request: Request):
         raise HTTPException(400, "All three required boxes must be ticked to take part.")
     pid = uuid.uuid4().hex[:12]
     code = secrets.token_urlsafe(9)
-    keep = {k: b.get(k) for k in ("age_band", "sex", "self_tone_monk", "makeup_under_eyes", "city")
-            if b.get(k) not in (None, "")}
+    keep = {k: str(b.get(k))[:40] for k in SELF_REPORTED if b.get(k) not in (None, "")}
     _append("participants", {
         "participant_id": pid, "consent_version": CONSENT_VERSION, "consented_at": time.time(),
+        "consent_language": str(b.get("lang") or "en")[:10],
         "adult_confirmed_by_participant": True, "agree_collection": True, "agree_training": True,
         "agree_show_examples": bool(b.get("agree_show_examples")),
         "deletion_code_sha256": _hash(code), "self_reported": keep,
@@ -255,6 +314,7 @@ async def photo(participant_id: str = Form(...), file: UploadFile = File(...)):
         raise HTTPException(500, "Could not save the photo.")
     (DATA / "images" / fname).write_bytes(buf.tobytes())
     _append("photos", {"participant_id": participant_id, "file": fname, "taken_at": time.time(),
+                       "self_reported": p.get("self_reported") or {},
                        "quality_score": q.get("score"), "pose": q.get("pose"),
                        "inter_eye_px": round(iod, 1), "size": [img.shape[1], img.shape[0]],
                        "color_cast": (q.get("color_cast") or {}).get("distance"),
@@ -302,8 +362,17 @@ def next_item(token: str, rater: str):
     return {"done": False, "file": photos[0]["file"], "remaining": len(photos), "total": total}
 
 
+@app.get("/api/face/{fname}")
+def face(fname: str, token: str):
+    return _render(fname, token, face_crop)
+
+
 @app.get("/api/strip/{fname}")
 def strip(fname: str, token: str):
+    return _render(fname, token, eye_strip)
+
+
+def _render(fname: str, token: str, fn):
     _need_admin(token)
     row = next((r for r in _read("photos") if r["file"] == fname), None)
     if row is None:
@@ -312,7 +381,7 @@ def strip(fname: str, token: str):
     if bgr is None:
         raise HTTPException(404, "image missing")
     img = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-    s = eye_strip(img, np.asarray(row["landmarks"], np.float32))
+    s = fn(img, np.asarray(row["landmarks"], np.float32))
     ok, buf = cv2.imencode(".jpg", cv2.cvtColor(s, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 92])
     return Response(buf.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
@@ -341,23 +410,43 @@ async def label(request: Request):
 @app.get("/api/export", response_class=PlainTextResponse)
 def export(token: str):
     _need_admin(token)
-    lines = ["file,participant_id,rater,dark_circles,puffiness,cannot_grade"]
-    pid = {r["file"]: r["participant_id"] for r in _read("photos")}
+    lines = ["file,participant_id,rater," + ",".join(GRADES) + ",cannot_grade,monk,fitzpatrick_self,region"]
+    photos = {r["file"]: r for r in _read("photos")}
+    clean = lambda v: str(v if v is not None else "").replace(",", " ").replace("\n", " ")  # noqa: E731
     for r in _read("labels"):
-        lines.append(",".join([r["file"], pid.get(r["file"], ""), r["rater"].replace(",", " "),
-                               str(r.get("dark_circles", "")), str(r.get("puffiness", "")),
-                               (r.get("cannot_grade") or "").replace(",", " ")]))
+        ph = photos.get(r["file"], {})
+        sr = ph.get("self_reported") or {}
+        lines.append(",".join([r["file"], ph.get("participant_id", ""), clean(r["rater"])]
+                              + [clean(r.get(k, "")) for k in GRADES]
+                              + [clean(r.get("cannot_grade")), clean(sr.get("self_tone_monk")),
+                                 clean(SUN_REACTION_TO_FITZPATRICK.get(sr.get("sun_reaction"), "")),
+                                 clean(sr.get("region"))]))
     return "\n".join(lines) + "\n"
 
 
 @app.get("/api/stats")
 def stats(token: str):
+    """Counts so far, and how far each group is from its quota (docs/DATA-COLLECTION.md)."""
     _need_admin(token)
     parts = _read("participants")
     photos = _read("photos")
     labels = _read("labels")
-    by = lambda k: {str(v): sum(1 for p in parts if (p.get("self_reported") or {}).get(k) == v)  # noqa: E731
-                    for v in sorted({(p.get("self_reported") or {}).get(k) for p in parts}, key=str)}
+    sr = [p.get("self_reported") or {} for p in parts]
+    count = lambda k: {str(v): sum(1 for x in sr if x.get(k) == v)  # noqa: E731
+                       for v in sorted({x.get(k) for x in sr}, key=str)}
+    monk = {g: 0 for g in MONK_GROUPS}
+    for x in sr:
+        try:
+            m = int(x.get("self_tone_monk"))
+        except (TypeError, ValueError):
+            continue
+        for g, (lo, hi) in MONK_GROUPS.items():
+            if lo <= m <= hi:
+                monk[g] += 1
+    target = int(os.environ.get("COLLECT_TARGET_PER_MONK_GROUP", "500"))
     return {"participants": len(parts), "photos": len(photos), "labels": len(labels),
             "raters": sorted({r["rater"] for r in labels}),
-            "by_age_band": by("age_band"), "by_sex": by("sex"), "by_self_tone_monk": by("self_tone_monk")}
+            "by_age_band": count("age_band"), "by_sex": count("sex"), "by_region": count("region"),
+            "by_self_tone_monk": count("self_tone_monk"), "by_sun_reaction": count("sun_reaction"),
+            "monk_groups": {g: {"people": n, "target": target, "still_needed": max(0, target - n)}
+                            for g, n in monk.items()}}

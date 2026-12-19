@@ -25,14 +25,16 @@ def kit(tmp_path, monkeypatch):
 
 
 def _consent(c, **kw):
-    body = {"adult": True, "agree_collection": True, "agree_training": True, "age_band": "25-34"}
+    body = {"adult": True, "agree_collection": True, "agree_training": True, "age_band": "25-34",
+            "region": "Sub-Saharan Africa", "self_tone_monk": "8", "sun_reaction": "never burns"}
     body.update(kw)
     return c.post("/api/consent", json=body)
 
 
 def test_pages_render(kit):
     _, c, _ = kit
-    assert "18 years old" in c.get("/").text
+    assert "18 or older" in c.get("/").text
+    assert c.get("/?lang=zz").status_code == 200          # unknown language falls back to English
     assert "deletion code" in c.get("/capture").text
     assert "Dark circles" in c.get("/label").text
 
@@ -71,11 +73,13 @@ def test_unknown_participant(kit):
 
 
 def _plant_photo(m, data, pid, n=1):
+    sr = (m._participant(pid) or {}).get("self_reported", {})
     img, lm = S.synthetic_face(scale=2.0)
     fname = f"{pid}_{n}.jpg"
     (data / "images").mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(data / "images" / fname), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
-    m._append("photos", {"participant_id": pid, "file": fname, "taken_at": 0, "landmarks": lm.tolist()})
+    m._append("photos", {"participant_id": pid, "file": fname, "taken_at": 0, "landmarks": lm.tolist(),
+                         "self_reported": sr})
     return fname
 
 
@@ -92,15 +96,22 @@ def test_grade_export_and_delete(kit):
     f1 = _plant_photo(m, data, pid, 1)
     nxt = c.get("/api/next?token=secret-token&rater=R1").json()
     assert nxt["file"] == f1
-    s = c.get(f"/api/strip/{f1}?token=secret-token")
-    assert s.status_code == 200 and s.headers["content-type"] == "image/jpeg"
-    assert c.post("/api/label", json={"token": "secret-token", "rater": "R1", "file": f1,
-                                      "dark_circles": 2, "puffiness": 1}).json()["saved"]
+    for kind in ("strip", "face"):
+        s = c.get(f"/api/{kind}/{f1}?token=secret-token")
+        assert s.status_code == 200 and s.headers["content-type"] == "image/jpeg"
+    g = {"dark_circles": 2, "puffiness": 1, "dark_spots": 0, "redness": 3, "pores": 1}
+    assert c.post("/api/label", json={"token": "secret-token", "rater": "R1", "file": f1, **g}).json()["saved"]
     assert c.post("/api/label", json={"token": "secret-token", "rater": "R2", "file": f1,
-                                      "dark_circles": 9, "puffiness": 1}).status_code == 400
+                                      **{**g, "dark_circles": 9}}).status_code == 400
+    assert c.post("/api/label", json={"token": "secret-token", "rater": "R2", "file": f1,
+                                      "dark_circles": 1}).status_code == 400   # all five needed
     assert c.get("/api/next?token=secret-token&rater=R1").json()["done"] is True
     csv_text = c.get("/api/export?token=secret-token").text
-    assert f"{f1},{pid},R1,2,1," in csv_text
+    head, row = csv_text.splitlines()[:2]
+    assert head.startswith("file,participant_id,rater,dark_circles,puffiness,dark_spots,redness,pores")
+    assert row == f"{f1},{pid},R1,2,1,0,3,1,,8,VI,Sub-Saharan Africa"
+    st = c.get("/api/stats?token=secret-token").json()
+    assert st["monk_groups"]["8-10"]["people"] == 1 and st["by_region"] == {"Sub-Saharan Africa": 1}
     d = c.post("/api/delete", json={"deletion_code": code}).json()
     assert d["deleted"] and d["photos_removed"] == 1
     assert not (data / "images" / f1).exists()
@@ -136,3 +147,38 @@ def test_rater_agreement_cli(tmp_path):
     assert rep["attributes"]["dark_circles"]["verdict"] == "OK to train"
     assert rep["attributes"]["puffiness"]["verdict"].startswith("DO NOT TRAIN")
     assert len(mean.read_text().splitlines()) == 31
+
+
+def test_rater_agreement_flags_a_weak_skin_tone_group(tmp_path):
+    p = tmp_path / "labels.csv"
+    rng = np.random.default_rng(1)
+    with open(p, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["file", "participant_id", "rater", "dark_circles", "puffiness", "dark_spots",
+                    "redness", "pores", "cannot_grade", "monk", "fitzpatrick_self", "region"])
+        for i in range(160):
+            monk = 2 if i < 80 else 9
+            g = i % 5
+            other = g if monk == 2 else int(rng.integers(0, 5))      # raters agree only on light skin
+            w.writerow([f"f{i}.jpg", "p", "R1", g, g, g, g, g, "", monk, "", ""])
+            w.writerow([f"f{i}.jpg", "p", "R2", g, g, g, other, g, "", monk, "", ""])
+    out = tmp_path / "rep.json"
+    RA.main([str(p), "--out", str(out)])
+    red = json.loads(out.read_text())["attributes"]["redness"]
+    assert red["by_monk_group"]["1-3"]["alpha_interval"] == pytest.approx(1.0)
+    assert "8-10" in red["monk_groups_below_bar"]
+    assert red["verdict"].startswith("FIX GRADING") or red["verdict"].startswith("DO NOT TRAIN")
+
+
+def test_per_tone_report_catches_a_group_gap():
+    from eval import per_tone_report as PT
+    rng = np.random.default_rng(0)
+    rows = []
+    for g, err in (("1-3", 0.3), ("4-5", 0.3), ("6-7", 0.35), ("8-10", 1.2)):
+        for i in range(60):
+            t = float(rng.integers(0, 5))
+            rows.append({"true": t, "pred": t + rng.choice([-1, 1]) * err, "group": g, "pid": f"{g}-{i}"})
+    rep = PT.report(rows)
+    assert rep["verdict"] == "FAIL" and any("8-10" in r for r in rep["reasons"])
+    fair = [dict(r, pred=r["true"] + 0.3) for r in rows]
+    assert PT.report(fair)["verdict"] == "PASS"

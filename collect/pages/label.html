@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Under-eye grading</title>
+<title>Face grading</title>
 <style>
 body{font:15px/1.5 system-ui,sans-serif;max-width:960px;margin:0 auto;padding:16px;color:#1d2330}
 img{width:100%;border-radius:10px;background:#111}.row{display:flex;gap:16px;flex-wrap:wrap}.col{flex:1 1 300px}
@@ -7,14 +7,18 @@ img{width:100%;border-radius:10px;background:#111}.row{display:flex;gap:16px;fle
 .opt.sel{background:#e7efff;border-color:#2b6cff}button{font:inherit;font-weight:600;padding:11px 16px;border-radius:9px;border:0;background:#2b6cff;color:#fff}
 input{font:inherit;padding:8px;border-radius:8px;border:1px solid #c5ccd8}.muted{color:#5b6475}
 </style></head><body>
-<h1>Under-eye grading</h1>
-<p class="muted">Grade what you SEE under the eyes. Grade dark circles and puffiness separately: a dark band with no bulge is dark circles 2+, puffiness 0. Do not discuss photos with the other raters until everyone has finished.</p>
+<h1>Face grading</h1>
+<p class="muted">Grade what you SEE, using the reference photos from your training round for each skin-tone group. Grade each attribute on its own: a dark band with no bulge is dark circles 2+, puffiness 0. Judge redness against this person's own skin, not against lighter skin. Do not discuss photos with the other raters until everyone has finished.</p>
 <p><input id="tok" type="password" placeholder="Admin token"> <input id="rater" placeholder="Your rater code, e.g. R1"> <button id="start">Start</button></p>
 <p id="prog" class="muted"></p>
 <div id="work" hidden>
   <img id="img" alt="Both eyes and the skin under them">
   <div class="row"><div class="col"><b>Dark circles</b><div id="g_dark_circles"></div></div>
   <div class="col"><b>Puffiness / eye bags</b><div id="g_puffiness"></div></div></div>
+  <img id="face" alt="The face from forehead to chin" style="margin-top:14px">
+  <div class="row"><div class="col"><b>Dark spots</b><div id="g_dark_spots"></div></div>
+  <div class="col"><b>Redness</b><div id="g_redness"></div></div>
+  <div class="col"><b>Pores</b><div id="g_pores"></div></div></div>
   <p><button id="save">Save and next</button> <button id="skip" style="background:#6b7280">Cannot grade this photo</button></p>
 </div>
 <script>
@@ -31,12 +35,14 @@ function next(){pick={}; document.querySelectorAll(".opt").forEach(function(x){x
   fetch("/api/next?"+q()).then(function(r){return r.json()}).then(function(j){
     if(j.detail){$("prog").textContent=j.detail;return;}
     if(j.done){$("work").hidden=true;$("prog").textContent="All "+j.total+" photos graded. Thank you.";return;}
-    cur=j.file; $("img").src="/api/strip/"+encodeURIComponent(cur)+"?token="+encodeURIComponent($("tok").value);
+    cur=j.file; var t="?token="+encodeURIComponent($("tok").value);
+    $("img").src="/api/strip/"+encodeURIComponent(cur)+t; $("face").src="/api/face/"+encodeURIComponent(cur)+t;
     $("work").hidden=false; $("prog").textContent=j.remaining+" of "+j.total+" left";});}
 function send(body){body.token=$("tok").value; body.rater=$("rater").value; body.file=cur;
   fetch("/api/label",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
   .then(function(r){return r.json()}).then(function(j){if(j.saved) next(); else alert(j.detail||"Error");});}
 $("start").onclick=next;
-$("save").onclick=function(){if(!("dark_circles" in pick)||!("puffiness" in pick)){alert("Pick a grade for both.");return;} send(pick);};
-$("skip").onclick=function(){var r=prompt("Why? (blurry, makeup, glasses, shadow...)"); if(r!==null) send({cannot_grade:true,reason:r});};
+$("save").onclick=function(){var miss=Object.keys(G).filter(function(k){return !(k in pick)});
+  if(miss.length){$("prog").textContent="Pick a grade for: "+miss.join(", ").replace(/_/g," ");return;} send(pick);};
+$("skip").onclick=function(){var r=window.prompt("Why? (blurry, makeup, glasses, shadow...)"); if(r!==null) send({cannot_grade:true,reason:r});};
 </script></body></html>
