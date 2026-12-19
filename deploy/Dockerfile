@@ -6,6 +6,8 @@ FROM python:3.11-slim
 WORKDIR /app
 # keep model/code caches inside the image so a woken Space needs no re-download
 ENV TORCH_HOME=/app/.cache/torch HF_HOME=/app/.cache/hf PYTHONUNBUFFERED=1
+# The free Space has 2 vCPUs; without this torch spawns one thread per HOST core.
+ENV TORCH_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libgl1 libglib2.0-0 git \

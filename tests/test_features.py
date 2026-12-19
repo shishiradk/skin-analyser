@@ -239,7 +239,7 @@ def test_precheck_rejects_full_size_frames(make_client):
 
 def _wait(c, sid):
     import time
-    for _ in range(100):
+    for _ in range(500):                      # up to ~10 s on a slow runner
         j = c.get(f"/v2/scans/{sid}?format=raw").json()
         if j["status"] == "ready":
             return j
@@ -271,3 +271,27 @@ def test_features_script_is_served(make_client):
     r = c.get("/ui/features.js")
     assert r.status_code == 200 and "skin:result" in r.text
     assert '/ui/features.js' in c.get("/").text
+
+
+def test_timing_is_reported_per_model(tmp_path, monkeypatch):
+    from serve.analyzer import SkinAnalyzer
+    from tests.test_overlay import BOX, SYNTH, StubRegions, StubWrinkle
+    a = SkinAnalyzer(checkpoint_dir=str(tmp_path))
+    a.models = {"wrinkle": StubWrinkle().eval(), "oily_seg": StubRegions().eval()}
+    a.sizes = {"wrinkle": 256, "oily_seg": 128}
+    a.loaded, a.missing = ["wrinkle", "oily_seg"], []
+    monkeypatch.setattr(a, "_detect_face", lambda img: (BOX, None))
+    t = a.analyze(SYNTH)["_timing_ms"]
+    assert {"detect_and_quality", "wrinkle", "oily_seg", "overlays", "total"} <= set(t)
+    assert t["total"] >= t["wrinkle"] >= 0
+
+
+def test_torch_threads_env_pins_cpu_threads(tmp_path, monkeypatch):
+    from serve.analyzer import SkinAnalyzer
+    before = torch.get_num_threads()
+    try:
+        monkeypatch.setenv("TORCH_THREADS", "2")
+        SkinAnalyzer(checkpoint_dir=str(tmp_path), device="cpu")
+        assert torch.get_num_threads() == 2
+    finally:
+        torch.set_num_threads(before)

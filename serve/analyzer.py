@@ -38,6 +38,7 @@ from __future__ import annotations
 import math
 import os
 import threading
+import time
 import warnings
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -459,6 +460,12 @@ class SkinAnalyzer:
     def __init__(self, checkpoint_dir: str = "checkpoints", device: Optional[str] = None):
         self.dir = Path(checkpoint_dir)
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+        # On a shared CPU host torch sizes its thread pool from the HOST's cores, not the
+        # container's 2 vCPUs, and the oversubscribed threads fight each other. TORCH_THREADS
+        # (set in deploy/Dockerfile) pins it; unset leaves torch's own default.
+        n = os.environ.get("TORCH_THREADS", "").strip()
+        if self.device.type == "cpu" and n.isdigit() and int(n) > 0:
+            torch.set_num_threads(int(n))
         self.models: Dict[str, nn.Module] = {}
         self.sizes: Dict[str, int] = {}
         self.loaded: List[str] = []
@@ -714,7 +721,7 @@ class SkinAnalyzer:
         return crop, True, box
 
     # -- inference ----------------------------------------------------------
-    @torch.no_grad()
+    @torch.inference_mode()
     def analyze(self, image_rgb: np.ndarray, overlays: bool = True) -> Dict:
         if image_rgb.dtype != np.uint8:
             image_rgb = np.clip(image_rgb, 0, 255).astype(np.uint8)
@@ -733,23 +740,43 @@ class SkinAnalyzer:
                      "_crop_regime": {k: self.crop_regime.get(k, DEFAULT_CROP_REGIME)
                                       for k in self.loaded}}
 
+        # Per-model wall time, so latency claims are measured rather than guessed.
+        timing: Dict[str, float] = {}
+        t = time.perf_counter()
+
+        def lap(key: str) -> None:
+            nonlocal t
+            now = time.perf_counter()
+            timing[key] = round((now - t) * 1000.0, 1)
+            t = now
+
+        lap("detect_and_quality")
         if "skin_type" in self.models:
             out["skin_type"] = self._classify("skin_type", crop("skin_type"), self.SKIN_TYPES)
+            lap("skin_type")
         if "acne_severity" in self.models:
             r = self._classify("acne_severity", crop("acne_severity"), self.ACNE_GRADES)
             r["grade"] = r.pop("class_index")
             out["acne"] = r
+            lap("acne_severity")
         masks: Dict[str, np.ndarray] = {}
         if "wrinkle" in self.models:
             out["wrinkle"] = self._wrinkle_from_seg(crop("wrinkle"))
             masks["wrinkle"] = out["wrinkle"].pop("_mask")
+            lap("wrinkle")
         if "age" in self.models:
             out["age"] = self._estimate_age({k: crop(k) for k in ("age", "age_alt") if k in self.models})
+            lap("age")
         if "oily_seg" in self.models:
             out["oily_regions"] = self._segment(crop("oily_seg"))
             masks["oily_seg"] = out["oily_regions"].pop("_mask")
+            lap("oily_seg")
         if overlays:
             out["overlays"] = self._build_overlays(image_rgb, face_box, face_lm, masks, out)
+            lap("overlays")
+        timing["total"] = round(sum(timing.values()), 1)
+        out["_timing_ms"] = timing
+        out["_threads"] = torch.get_num_threads()
         return out
 
     def _build_overlays(self, image_rgb: np.ndarray, box, lm, masks: Dict[str, np.ndarray],

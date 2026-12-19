@@ -141,6 +141,8 @@ def test_overlays_off_changes_no_score(analyzer):
     on, off = analyzer.analyze(SYNTH), analyzer.analyze(SYNTH, overlays=False)
     assert "overlays" in on and "overlays" not in off
     on.pop("overlays")
+    for d in (on, off):                      # wall-clock timings always differ run to run
+        d.pop("_timing_ms", None)
     assert on == off
     assert "_mask" not in off["wrinkle"] and "_mask" not in off["oily_regions"]
 
