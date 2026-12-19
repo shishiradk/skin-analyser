@@ -18,6 +18,9 @@ Endpoints:
     GET  /v2/metrics             -> what is measured, label provenance, what is NOT measured
     GET  /v2/queue               -> pending count + rolling average latency
     GET  /v2/subjects/{id}/export -> complete record for a subject (data-access request)
+    GET  /v2/subjects/{id}/progress -> trends over usable scans, change vs noise, diary counts
+    POST /v2/precheck            -> live camera guidance on a small preview frame (no models)
+    POST /v2/ingredients/check   -> check a product's INCI list against a scan and a routine
     DELETE /v2/subjects/{id}     -> erase a subject (app-store "delete my data" requirement)
 
 Auth: X-API-Key on every endpoint except / and /health when API_KEYS is set (serve/config.py).
@@ -37,12 +40,12 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image, ImageOps
 
-from serve import config, schema, security, store
+from serve import config, progress, quality, recommend, schema, security, store
 from serve.analyzer import SkinAnalyzer
 from serve.inference_queue import InferenceQueue
 
@@ -53,6 +56,7 @@ log = logging.getLogger("skin.api")
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024          # 12 MB
 MAX_PIXELS = 50_000_000                       # decompression-bomb guard (~50 MP)
 UI_PATH = Path(__file__).resolve().parent / "ui.html"
+UI_FEATURES_PATH = Path(__file__).resolve().parent / "ui_features.js"
 
 
 @asynccontextmanager
@@ -118,6 +122,14 @@ def ui():
     return FileResponse(UI_PATH, media_type="text/html")
 
 
+@app.get("/ui/features.js", include_in_schema=False)
+def ui_features():
+    """Live guide, routine, progress, ingredient check and report for the bundled page."""
+    if not config.UI_ENABLED or not UI_FEATURES_PATH.is_file():
+        return JSONResponse({"detail": "Not found"}, status_code=404)
+    return FileResponse(UI_FEATURES_PATH, media_type="text/javascript")
+
+
 @app.get("/health")
 def health(request: Request):
     """Liveness + readiness in one. 200 only when models are loaded; a proxy or uptime
@@ -169,10 +181,11 @@ def _decode(raw: bytes) -> np.ndarray:
         raise HTTPException(status_code=400, detail="Could not read image.")
 
 
-def _submit(request: Request, arr: np.ndarray, subject_id: Optional[str]) -> tuple:
+def _submit(request: Request, arr: np.ndarray, subject_id: Optional[str],
+            tags: Optional[list] = None) -> tuple:
     """Shared by v1 and v2: create the job and enqueue, or 429 when the backlog is full."""
     q: InferenceQueue = request.app.state.queue
-    scan_id = store.create_job(subject_id)
+    scan_id = store.create_job(subject_id, tags)
     try:
         ahead = q.submit(scan_id, arr, max_pending=config.MAX_QUEUE)
     except InferenceQueue.Full:
@@ -230,12 +243,15 @@ async def analyze(request: Request, file: UploadFile = File(...)):
 @app.post("/v2/scans", status_code=202, dependencies=protected)
 async def create_scan(request: Request,
                       file: UploadFile = File(...),
-                      subject_id: Optional[str] = Form(None)):
+                      subject_id: Optional[str] = Form(None),
+                      tags: Optional[str] = Form(None)):
     """Submit an image for analysis. Returns immediately with a scan_id and queue position.
 
     The image is decoded and validated synchronously (so a bad upload fails fast with a real
     error); the inference runs in the FIFO queue. Pass an optional `subject_id` to accumulate
-    results for one person over time - no image is ever stored, only scores.
+    results for one person over time - no image is ever stored, only scores. Optional `tags`
+    is a comma-separated list from the fixed skin-diary vocabulary (GET /v2/subjects/{id}/progress
+    lists it); unknown tags are dropped, free text is never stored.
     """
     a: SkinAnalyzer = request.app.state.analyzer
     if not a.loaded:
@@ -244,7 +260,7 @@ async def create_scan(request: Request,
         raise HTTPException(status_code=400, detail="subject_id must be 1-128 characters.")
     arr = _decode(await file.read())
     q: InferenceQueue = request.app.state.queue
-    scan_id, ahead = _submit(request, arr, subject_id)
+    scan_id, ahead = _submit(request, arr, subject_id, progress.clean_tags(tags) if subject_id else None)
     return {"scan_id": scan_id, "status": "pending", "poll": f"/v2/scans/{scan_id}",
             "queue": {"ahead": ahead, "eta_seconds": round((ahead + 1) * q.stats()["avg_seconds"], 1)},
             "note": "Poll every 1-2 s. `queue.ahead` is how many scans run before yours."}
@@ -261,6 +277,9 @@ def get_scan(request: Request, scan_id: str, format: str = "v2"):
     out = {k: job[k] for k in ("scan_id", "subject_id", "status", "created_at", "finished_at")}
     if job["status"] == "ready":
         out["result"] = job["raw"] if format == "raw" and job.get("raw") else job["result"]
+        if format == "raw" and isinstance(job.get("result"), dict):
+            # the bundled page renders the raw shape but still wants the derived extras
+            out["recommendations"] = job["result"].get("recommendations")
     elif job["status"] == "failed":
         out["error"] = job["error"]
     else:
@@ -309,3 +328,55 @@ def subject_delete(subject_id: str):
 def metrics_catalogue():
     """What this API measures, each metric's label provenance, and what it deliberately does not."""
     return schema.catalogue()
+
+
+@app.get("/v2/subjects/{subject_id}/progress", dependencies=authed)
+def subject_progress(subject_id: str, limit: int = 100):
+    """Trends for one subject: only scans whose photo passed the quality gate count, every
+    change is compared with the metric's noise band, and diary tags are counted, not read."""
+    return {"subject_id": subject_id,
+            **progress.summarise(store.subject_history(subject_id, limit)),
+            "storage": store.storage_info()}
+
+
+@app.post("/v2/precheck", dependencies=[Depends(security.require_api_key),
+                                         Depends(security.precheck_rate_limit)])
+async def precheck(request: Request, file: UploadFile = File(...),
+                   source_long_side: Optional[int] = Form(None)):
+    """Live capture guidance for a camera preview. Runs face detection and the geometric /
+    lighting checks only - no skin model, no queue - so it answers in tens of milliseconds and
+    can be called a couple of times a second. Send a downscaled preview frame (~480 px) and the
+    camera's real long side in `source_long_side` so the face-size advice refers to the photo
+    the shutter will take. Nothing is stored."""
+    a = request.app.state.analyzer
+    arr = _decode(await file.read())
+    if max(arr.shape[:2]) > 1280:
+        raise HTTPException(status_code=413, detail="Send a preview frame of at most 1280 px.")
+    if source_long_side is not None and not (16 <= source_long_side <= 20000):
+        source_long_side = None
+    from starlette.concurrency import run_in_threadpool
+    detect = getattr(a, "detect_face", None)
+    if detect is None:
+        raise HTTPException(status_code=503, detail="Face detector unavailable.")
+    box, lm = await run_in_threadpool(detect, arr)
+    return quality.guidance(arr, box, lm, source_long_side)
+
+
+@app.post("/v2/ingredients/check", dependencies=protected)
+def ingredients_check(payload: dict = Body(...)):
+    """Check one product's ingredient list. Body: {"ingredients": "<INCI list>",
+    "routine": "<optional: ingredient lists you already use>", "scan_id": "<optional>"}.
+    With a scan_id whose result is still held (30 min), cautions are tailored to that scan."""
+    text = payload.get("ingredients") if isinstance(payload, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        raise HTTPException(status_code=400, detail="`ingredients` must be a non-empty string.")
+    if len(text) > 5000:
+        raise HTTPException(status_code=413, detail="Ingredient list too long (max 5000 chars).")
+    routine = payload.get("routine") if isinstance(payload.get("routine"), str) else None
+    result = None
+    sid = payload.get("scan_id")
+    if isinstance(sid, str) and sid:
+        job = store.get_job(sid)
+        if job and job.get("status") == "ready":
+            result = job.get("result")
+    return recommend.check_ingredients(text, result, (routine or "")[:5000] or None)

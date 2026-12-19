@@ -235,6 +235,8 @@ def normalise(raw: Dict[str, Any]) -> Dict[str, Any]:
             category=_band(score, ["clear", "mild", "moderate", "marked"]),
             confidence=a.get("confidence"),
             low_confidence=a.get("low_confidence", False),
+            **({"margin": a["margin"]} if "margin" in a else {}),
+            **({"calibration": a["calibration"]} if isinstance(a.get("calibration"), dict) else {}),
             probabilities=probs,
             basis="expected ordinal grade over the 4-grade Hayashi-style scale, rescaled to 0-100",
             # The raw scale starts at "mild": ACNE04 contains only faces WITH acne, so the model
@@ -255,6 +257,8 @@ def normalise(raw: Dict[str, Any]) -> Dict[str, Any]:
             label=s.get("label"),
             confidence=s.get("confidence"),
             low_confidence=s.get("low_confidence", False),
+            **({"margin": s["margin"]} if "margin" in s else {}),
+            **({"calibration": s["calibration"]} if isinstance(s.get("calibration"), dict) else {}),
             probabilities=s.get("probabilities") or {},
             basis="3-class classifier; the authoritative skin-type signal in this API",
         ))
@@ -276,6 +280,7 @@ def normalise(raw: Dict[str, Any]) -> Dict[str, Any]:
             low_confidence=w.get("low_confidence", False),
             coverage_percent=cov_pct,
             confidence_basis=w.get("confidence_basis"),
+            **({"band_margin": w["band_margin"]} if isinstance(w.get("band_margin"), dict) else {}),
             basis="percentile of wrinkle-pixel coverage within the FFHQ-Wrinkle training "
                   "distribution - NOT a clinical severity scale",
         ))
@@ -320,7 +325,7 @@ def normalise(raw: Dict[str, Any]) -> Dict[str, Any]:
             basis="anatomical region segmentation; area shares are of the detected FACE CROP",
         ))
 
-    return {
+    env = {
         "schema_version": SCHEMA_VERSION,
         "face_detected": raw.get("face_detected"),
         "image_quality": raw.get("image_quality"),
@@ -333,6 +338,14 @@ def normalise(raw: Dict[str, Any]) -> Dict[str, Any]:
         "disclaimer": "Research demo. Not a medical device and not medical advice. "
                       "Cosmetic appearance signals only - no diagnosis is offered or implied.",
     }
+    # Routine/ingredient suggestions are derived from the envelope above (never from the raw
+    # model output), so they can only use what the envelope already shows the person.
+    try:
+        from serve.recommend import recommend
+        env["recommendations"] = recommend(env)
+    except Exception as e:                    # suggestions are optional; never fail a scan
+        env["recommendations"] = {"status": "unavailable", "error": type(e).__name__}
+    return env
 
 
 def catalogue() -> Dict[str, Any]:

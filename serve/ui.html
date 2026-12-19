@@ -274,6 +274,10 @@ footer b{color:var(--text-2)}
     <div id="panel-camera" class="hidden" role="tabpanel" aria-labelledby="tab-camera">
       <div class="stage">
         <video id="video" playsinline autoplay muted></video>
+        <div class="guide hidden" id="guide" aria-live="polite">
+          <div class="guide-oval" id="guide-oval"></div>
+          <p class="guide-hint" id="guide-hint">Bring your face into the oval</p>
+        </div>
         <p class="placeholder hidden" id="cam-msg"></p>
       </div>
       <div class="cam-bar">
@@ -299,6 +303,7 @@ footer b{color:var(--text-2)}
         <button class="link" id="clear">Choose a different image</button>
       </div>
     </div>
+    <div id="track-box"></div>
     <button class="btn" id="go">Analyse face</button>
   </section>
 
@@ -338,6 +343,8 @@ footer b{color:var(--text-2)}
     <h2 style="margin:22px 0 9px">Analysis</h2>
     <div class="stack" id="models"></div>
 
+    <div id="extras"></div>
+
     <div class="meta-row">
       <span id="latency">—</span>
       <span id="loadinfo">—</span>
@@ -353,7 +360,8 @@ footer b{color:var(--text-2)}
     <b>Not a medical device.</b> Research demo only. Nothing here is a diagnosis, a treatment
     recommendation, or a substitute for a dermatologist. Models were trained on public datasets
     whose skin-tone and demographic coverage is uneven, so accuracy varies by person.
-    Images are analysed in-request and are not stored.
+    Images are analysed in-request and are not stored. Routine suggestions are general skincare
+    information, not treatment.
   </footer>
 </div>
 
@@ -366,6 +374,11 @@ footer b{color:var(--text-2)}
   var TIMEOUT_MS = 180000, COLD_AFTER_MS = 15000;
 
   var state = { file: null, url: null, stream: null, facing: "user", busy: false, tab: "upload", ctl: null };
+  /* Hooks for serve/ui_features.js (live guide, routine, progress, report). Kept as events so
+     this file only announces what happened and the features live in their own file. */
+  function emit(name, detail) {
+    try { document.dispatchEvent(new CustomEvent("skin:" + name, { detail: detail })); } catch (e) {}
+  }
 
   /* ---------------- helpers ---------------- */
   function pct(x, d) { return (Number(x) * 100).toFixed(d === undefined ? 1 : d) + "%"; }
@@ -470,6 +483,7 @@ footer b{color:var(--text-2)}
     show($("staged"), false); show($("results"), false);
     show($("errbox"), false); show($("progress"), false);
     show($("input-section"), true);
+    emit("reset", {});
     setTab("upload");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -486,6 +500,7 @@ footer b{color:var(--text-2)}
     try { video.srcObject = null; } catch (e) {}
     try { video.removeAttribute("src"); } catch (e) {}
     $("shoot").disabled = true;
+    emit("camera-stop", {});
   }
 
   function startCamera() {
@@ -503,6 +518,7 @@ footer b{color:var(--text-2)}
       video.classList.toggle("mirror", state.facing === "user");
       $("shoot").disabled = false;
       var p = video.play(); if (p && p.catch) p.catch(function () {});
+      emit("camera-start", { video: video, facing: state.facing });
     }).catch(function (err) {
       var name = err && err.name ? err.name : "Error";
       camMsg.textContent = name === "NotAllowedError"
@@ -635,6 +651,7 @@ footer b{color:var(--text-2)}
 
     var fd = new FormData();
     fd.append("file", state.file, state.file.name || "image.jpg");
+    emit("submit", { form: fd });               /* features may add subject_id / tags */
 
     var ctl = ("AbortController" in window) ? new AbortController() : null;
     state.ctl = ctl;
@@ -658,7 +675,10 @@ footer b{color:var(--text-2)}
           if (myGen !== gen || killed) return null;
           if (!p.ok) { httpFail(p, "Polling failed:"); return null; }
           if (!p.data) { fail("Unreadable response", "The poll reply is not JSON."); return null; }
-          if (p.data.status === "ready") return p.data.result;
+          if (p.data.status === "ready") {
+            state.lastScan = { scan_id: id, recommendations: p.data.recommendations || null };
+            return p.data.result;
+          }
           if (p.data.status === "failed") { fail("Analysis failed", p.data.error || "The server could not analyse this image."); return null; }
           showQueue(p.data.queue);
           return sleep(1000).then(poll);
@@ -671,6 +691,8 @@ footer b{color:var(--text-2)}
       /* render() gets its own guard: a display bug must never be reported as an outage */
       try {
         render(data, ms);
+        emit("result", { raw: data, scan_id: state.lastScan && state.lastScan.scan_id,
+                         recommendations: state.lastScan && state.lastScan.recommendations });
       } catch (e) {
         show($("results"), false);
         fail("Could not display the result",
@@ -1142,5 +1164,6 @@ footer b{color:var(--text-2)}
   });
 })();
 </script>
+<script src="/ui/features.js" defer></script>
 </body>
 </html>

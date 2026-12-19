@@ -45,13 +45,15 @@ _jobs: Dict[str, Dict[str, Any]] = {}
 
 
 # --------------------------------------------------------------------------- jobs
-def create_job(subject_id: Optional[str] = None) -> str:
+def create_job(subject_id: Optional[str] = None, tags: Optional[List[str]] = None) -> str:
     jid = uuid.uuid4().hex
     with _lock:
         _evict_locked()
         _jobs[jid] = {
             "scan_id": jid,
             "subject_id": subject_id,
+            # skin-diary tags from serve/progress.DIARY_TAGS (fixed vocabulary, no free text)
+            "tags": list(tags or []),
             "status": "pending",
             "created_at": time.time(),
             "finished_at": None,
@@ -82,7 +84,7 @@ def finish_job(jid: str, result: Dict[str, Any], raw: Optional[Dict[str, Any]] =
         j.update(status="ready", result=result, raw=raw, finished_at=time.time())
     if j.get("subject_id"):
         try:
-            _persist(j["subject_id"], jid, result)
+            _persist(j["subject_id"], jid, result, j.get("tags"))
         except Exception as e:                      # history is best-effort, never fatal
             with _lock:
                 j["history_error"] = f"{type(e).__name__}: {e}"
@@ -141,10 +143,14 @@ def _summary(result: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _persist(subject_id: str, scan_id: str, result: Dict[str, Any]) -> None:
+def _persist(subject_id: str, scan_id: str, result: Dict[str, Any],
+             tags: Optional[List[str]] = None) -> None:
+    summary = _summary(result)
+    if tags:
+        summary["tags"] = list(tags)
     with _conn() as c:
         c.execute("INSERT OR REPLACE INTO scans VALUES (?,?,?,?)",
-                  (scan_id, subject_id, time.time(), json.dumps(_summary(result))))
+                  (scan_id, subject_id, time.time(), json.dumps(summary)))
 
 
 def subject_history(subject_id: str, limit: int = 50) -> List[Dict[str, Any]]:

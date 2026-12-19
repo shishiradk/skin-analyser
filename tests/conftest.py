@@ -43,6 +43,17 @@ class FakeAnalyzer:
     def __init__(self, checkpoint_dir: str = "checkpoints"):
         pass
 
+    def detect_face(self, image_rgb: np.ndarray, record_status: bool = False):
+        """A centred face filling ~25% of the frame, with level eyes and a centred nose."""
+        h, w = image_rgb.shape[:2]
+        bw, bh = w * 0.4, h * 0.6
+        bx, by = (w - bw) / 2, (h - bh) / 2
+        cx = w / 2
+        lm = np.array([[cx - bw * 0.2, by + bh * 0.4], [cx + bw * 0.2, by + bh * 0.4],
+                       [cx, by + bh * 0.55], [cx - bw * 0.15, by + bh * 0.75],
+                       [cx + bw * 0.15, by + bh * 0.75]], dtype=np.float32)
+        return (bx, by, bw, bh), lm
+
     def analyze(self, image_rgb: np.ndarray) -> Dict:
         FakeAnalyzer.calls += 1
         if self.delay:

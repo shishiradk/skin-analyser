@@ -44,6 +44,8 @@ RATE_LIMIT_PER_MINUTE = _int("RATE_LIMIT_PER_MINUTE", 20)
 # Refuse new scans (429) once this many are waiting. At ~5 s each, 30 waiting = 2.5 minutes
 # of backlog - beyond that, telling people to try later is kinder than a 5-minute ETA.
 MAX_QUEUE = _int("MAX_QUEUE", 30)
+# Live camera guidance frames (POST /v2/precheck): detection only, so a separate, larger budget.
+PRECHECK_RATE_PER_MINUTE = _int("PRECHECK_RATE_PER_MINUTE", 150)
 
 # --------------------------------------------------------------------------- surface
 # OpenAPI docs are a map of the attack surface. On by default for development; set
@@ -74,6 +76,7 @@ def summary() -> dict:
         "api_keys_configured": len(API_KEYS),
         "rate_limit_per_minute": RATE_LIMIT_PER_MINUTE,
         "max_queue": MAX_QUEUE,
+        "precheck_rate_per_minute": PRECHECK_RATE_PER_MINUTE,
         "docs_enabled": DOCS_ENABLED,
         "ui_enabled": UI_ENABLED,
         "cors_origins": CORS_ORIGINS,

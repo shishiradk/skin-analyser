@@ -29,6 +29,24 @@ curl -F "file=@face.jpg" https://shishir11-skin-analyser-api.hf.space/analyze
 Every model was fine-tuned from a strong pretrained backbone on free Kaggle T4 GPUs.
 Full training write-ups (cell by cell) are in [`docs/`](docs/).
 
+### Beyond the scores
+
+What the commercial tools (Perfect Corp, Haut.AI, Revieve, TroveSkin, Skin Bliss) wrap around
+their models, built here with the reasoning shown instead of hidden:
+
+| Feature | What this project does differently |
+|---|---|
+| **Live capture guidance** (`POST /v2/precheck`) | One hint at a time on the camera preview; the same checks as the final quality gate, so preview and result cannot disagree. Head tilt is measured from landmarks, head turn estimated. |
+| **Routine and ingredients** (`result.recommendations`) | Ingredient-first, no brands. Every step says which score triggered it and the ingredient's evidence level; unsure metrics are not used; irritating pairs go on alternate nights; severe acne gets "see a dermatologist", not stronger actives. |
+| **Progress tracking** (`GET /v2/subjects/{id}/progress`) | Bad photos are left out of trends, and every change is compared with a photo-to-photo noise band, so a different window does not read as improvement. Optional diary tags are counted, never turned into causes. No photo is ever stored. |
+| **Ingredient check** (`POST /v2/ingredients/check`) | Checks a product label against *your* scan and the routine you already use. |
+| **Report** | A downloadable HTML report with no photo in it. |
+| **Calibration** (`eval/calibrate.py`) | Temperature scaling for the classifiers, stamped into the checkpoint and disclosed in every result. |
+| **Repeatability** (`eval/repeatability.py`) | Measures the photo-to-photo spread and ICC that vendors advertise, and feeds the progress noise band. |
+
+Not built, because no public labelled data exists for them: dark spots, redness, pores, dark
+circles, hydration and skin tone. See `GET /v2/metrics` and ROADMAP.md.
+
 ### Example response (`POST /analyze`)
 ```json
 {

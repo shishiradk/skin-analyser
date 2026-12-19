@@ -35,7 +35,9 @@ checkpoint, not the 330 MB pretrained download.
 """
 from __future__ import annotations
 
+import math
 import os
+import threading
 import warnings
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -363,6 +365,61 @@ def _preprocess(img_rgb: np.ndarray, size: int) -> torch.Tensor:
     return torch.from_numpy(x).permute(2, 0, 1).unsqueeze(0)
 
 
+def classify_logits(logits: torch.Tensor, labels: List[str], temperature: Optional[float] = None,
+                    basis: Optional[str] = None) -> Dict:
+    """Logits -> the classifier dict, with optional temperature scaling.
+
+    Temperature scaling (Guo et al. 2017) divides the logits by one constant fitted on held-out
+    data. It never changes WHICH class wins - only how sure the model claims to be - so it is
+    the safe way to make `confidence` and the 0.5 `low_confidence` line mean something. Without
+    a fitted temperature the probabilities are the raw softmax, and `calibration` says so."""
+    t = float(temperature) if temperature else 1.0
+    probs = F.softmax(logits.float() / t, dim=-1)
+    idx = int(probs.argmax())
+    conf = round(float(probs[idx]), 4)
+    srt = sorted((float(p) for p in probs), reverse=True)
+    return {
+        "class_index": idx,
+        "label": labels[idx],
+        "confidence": conf,
+        "low_confidence": conf < 0.5,
+        # gap between the top two classes: a 0.48 / 0.46 split is a coin toss even above 0.5
+        "margin": round(srt[0] - (srt[1] if len(srt) > 1 else 0.0), 4),
+        "probabilities": {labels[i]: round(float(probs[i]), 4) for i in range(len(labels))},
+        "calibration": {
+            "calibrated": temperature is not None,
+            "temperature": round(t, 4),
+            "basis": (basis or "temperature scaling") if temperature is not None else
+                     "raw softmax - no temperature has been fitted for this checkpoint yet "
+                     "(eval/calibrate.py), so confidence is the model's own, uncalibrated claim",
+        },
+    }
+
+
+# A wrinkle coverage within this log-distance of a band edge (~ +/-20%) is "borderline": the
+# severity label could flip on a re-take. Chosen, not fitted - eval/repeatability.py is how to
+# replace it with a measured photo-to-photo spread.
+WRINKLE_BORDERLINE_LOG = math.log(1.20)
+
+
+def wrinkle_band_margin(coverage: float, thresholds) -> Dict:
+    """Distance from the wrinkle coverage to the nearest severity-band edge."""
+    try:
+        thr = [float(t) for t in thresholds if float(t) > 0]
+    except Exception:
+        thr = []
+    if not thr:
+        return {"nearest_edge": None, "log_ratio": None, "relative": None}
+    c = max(float(coverage), 1e-6)
+    nearest = min(thr, key=lambda t: abs(math.log(c / t)))
+    lr = abs(math.log(c / nearest))
+    return {"nearest_edge": round(nearest, 5), "log_ratio": round(lr, 4),
+            "relative": round(c / nearest - 1.0, 3),
+            "basis": "how far coverage sits from the nearest severity-band edge; under "
+                     f"{round((math.exp(WRINKLE_BORDERLINE_LOG) - 1) * 100)}% away the band "
+                     "could flip on a re-take, so low_confidence is set"}
+
+
 # ----------------------------------------------------------------------------
 # Analyzer
 # ----------------------------------------------------------------------------
@@ -419,8 +476,16 @@ class SkinAnalyzer:
         # actually loaded: {"mae", "mae_by_decade", "with", "gain_ci95", ...}. See _estimate_age.
         self.age_ensemble: Optional[Dict] = None
         self._age_primary_file: Optional[str] = None
+        # Temperature-scaling constants per classifier, read from the checkpoint key
+        # `temperature` (fitted by eval/calibrate.py on the held-out split). 1.0 = the raw
+        # softmax, which is what every checkpoint carries until someone runs the fit.
+        self.temperature: Dict[str, float] = {}
+        self.calibration_basis: Dict[str, str] = {}
         self.face_init_error: Optional[str] = None
         self.last_face_status: str = "not_run"
+        # cv2.FaceDetectorYN keeps per-call state (setInputSize); the live-guidance endpoint
+        # and the inference worker call it from different threads.
+        self._face_lock = threading.Lock()
         self._face_backend: Optional[str] = None
         self._face_detector = self._build_face_detector()
         self._load_all()
@@ -496,6 +561,14 @@ class SkinAnalyzer:
                         continue
                     self.age_ensemble = ens
                 else:
+                    if key in ("skin_type", "acne_severity") and isinstance(ckpt, dict):
+                        t = ckpt.get("temperature")
+                        if isinstance(t, (int, float)) and 0.05 <= float(t) <= 20.0:
+                            self.temperature[key] = float(t)
+                            self.calibration_basis[key] = str(
+                                ckpt.get("temperature_basis") or "temperature scaling")
+                        elif t is not None:
+                            warnings.warn(f"[{key}] ignoring out-of-range temperature {t!r}")
                     # a checkpoint that names its training crop is served that crop
                     regime = ckpt.get("crop_regime") if isinstance(ckpt, dict) else None
                     if isinstance(regime, str) and regime in _CROP_REGIMES:
@@ -549,7 +622,21 @@ class SkinAnalyzer:
             self.face_init_error = (self.face_init_error or "") + f" | haar {type(e).__name__}: {e}"
         return None
 
+    def detect_face(self, image_rgb: np.ndarray, record_status: bool = False):
+        """Public, thread-safe detection for callers outside analyze() (live guidance).
+        Does not overwrite `last_face_status` unless asked, so /health keeps reporting the
+        last real analysis rather than the last preview frame."""
+        prev = self.last_face_status
+        out = self._detect_face(image_rgb)
+        if not record_status:
+            self.last_face_status = prev
+        return out
+
     def _detect_face(self, image_rgb: np.ndarray):
+        with self._face_lock:
+            return self._detect_face_locked(image_rgb)
+
+    def _detect_face_locked(self, image_rgb: np.ndarray):
         """Return (box, landmarks) for the largest detected face, or (None, None).
 
         `box` is the RAW detector box (x, y, w, h) in ORIGINAL-image pixels. `landmarks` is
@@ -641,7 +728,7 @@ class SkinAnalyzer:
                      # assessed on the ORIGINAL upload (the geometric checks need original
                      # pixels), using the box this same detection produced — so the quality
                      # gate and the models can never disagree about which face was analysed.
-                     "image_quality": quality.assess(image_rgb, face_box, face_found),
+                     "image_quality": quality.assess(image_rgb, face_box, face_found, face_lm),
                      "_loaded": list(self.loaded), "_missing": list(self.missing),
                      "_crop_regime": {k: self.crop_regime.get(k, DEFAULT_CROP_REGIME)
                                       for k in self.loaded}}
@@ -716,16 +803,9 @@ class SkinAnalyzer:
 
     def _classify(self, key: str, img: np.ndarray, labels: List[str]) -> Dict:
         x = _preprocess(img, self.sizes[key]).to(self.device)
-        probs = F.softmax(self.models[key](x), dim=1)[0].cpu()
-        idx = int(probs.argmax())
-        conf = round(float(probs[idx]), 4)
-        return {
-            "class_index": idx,
-            "label": labels[idx],
-            "confidence": conf,
-            "low_confidence": conf < 0.5,
-            "probabilities": {labels[i]: round(float(probs[i]), 4) for i in range(len(labels))},
-        }
+        logits = self.models[key](x)
+        return classify_logits(logits[0].cpu(), labels, self.temperature.get(key),
+                               self.calibration_basis.get(key))
 
     def _expected_age(self, key: str, img: np.ndarray) -> float:
         """Expected value over the 101 bins for one age member, fed its own crop."""
@@ -790,13 +870,20 @@ class SkinAnalyzer:
         else:
             conf = 1.0 - round(float(prob.max()), 4)
             basis = "1 - max sigmoid probability (empty mask: no pixel exceeded 0.5)"
+        # `conf` above can never fall below 0.5 by construction (it averages only pixels that
+        # already passed 0.5), so `conf < 0.5` never fired. The honest uncertainty for a
+        # severity BAND is how close the coverage sits to a band edge: see wrinkle_band_margin.
+        margin = wrinkle_band_margin(coverage, thr)
+        borderline = (margin["log_ratio"] is not None
+                      and margin["log_ratio"] < WRINKLE_BORDERLINE_LOG)
         return {
             "severity_class": sev,
             "label": self.WRINKLE_LEVELS[sev],
             "coverage_percent": round(coverage * 100, 2),
             "confidence": conf,
             "confidence_basis": basis,
-            "low_confidence": conf < 0.5,
+            "low_confidence": bool(borderline),
+            "band_margin": margin,
             # the GT coverage quartiles this severity was bucketed against; schema.py turns a
             # raw coverage into a percentile of the training distribution using them
             "_thresholds": [float(t) for t in thr],
