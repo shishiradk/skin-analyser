@@ -20,6 +20,10 @@ __pycache__/
 .venv/
 venv/
 env/
+tflite/venv/
+tflite/venv313/
+tflite/out/
+*.tflite
 
 # ---- Secrets / local config ----
 .env
