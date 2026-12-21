@@ -1,0 +1,30 @@
+{
+ "found": {
+  "bha": [
+   "salicylic acid"
+  ],
+  "fragrance": [
+   "parfum"
+  ],
+  "niacinamide": [
+   "niacinamide"
+  ],
+  "humectant": [
+   "glycerin"
+  ]
+ },
+ "flags": [
+  {
+   "level": "caution",
+   "message": "Your routine already has a retinoid - use this acid on different nights."
+  }
+ ],
+ "good": [
+  {
+   "message": "Has niacinamide or salicylic acid, which suit oily or breakout-prone skin."
+  }
+ ],
+ "scan_used": true,
+ "basis": "keyword match on the INCI list against common cautions; not a safety assessment and not a full allergen check",
+ "disclaimer": "General skincare information from a research demo, not medical advice. Patch-test anything new on a small area for a few days. See a doctor or dermatologist for painful, spreading or persistent skin problems."
+}
