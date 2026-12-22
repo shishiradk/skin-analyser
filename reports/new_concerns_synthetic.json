@@ -1,0 +1,663 @@
+{
+ "what_this_is": "injection checks of the rule-based measurements; NOT agreement with human grades",
+ "faces": [
+  "synthetic_light",
+  "synthetic_medium",
+  "synthetic_dark",
+  "astronaut_x4"
+ ],
+ "lab_conversion": {
+  "red": {
+   "got": [
+    53.24,
+    80.09,
+    67.2
+   ],
+   "expected": [
+    53.24,
+    80.09,
+    67.2
+   ],
+   "max_err": 0.0
+  },
+  "white": {
+   "got": [
+    100.0,
+    -0.0,
+    0.0
+   ],
+   "expected": [
+    100.0,
+    0.0,
+    0.0
+   ],
+   "max_err": 0.0
+  },
+  "mid_grey": {
+   "got": [
+    50.03,
+    -0.0,
+    0.0
+   ],
+   "expected": [
+    50.0,
+    0.0,
+    0.0
+   ],
+   "max_err": 0.03
+  }
+ },
+ "skin_tone": {
+  "synthetic_light": {
+   "ita": 50.8,
+   "category": "light",
+   "range": [
+    50.8,
+    50.8
+   ],
+   "reliability": "ok",
+   "true_ita": 51.3,
+   "lighting_shifts": {
+    "exposure_x0.7": {
+     "ita": 35.3,
+     "shift": -15.5,
+     "category": "intermediate"
+    },
+    "exposure_x1.4": {
+     "ita": 59.0,
+     "shift": 8.2,
+     "category": "very light"
+    },
+    "warm_light": {
+     "ita": 42.0,
+     "shift": -8.8,
+     "category": "light"
+    },
+    "cool_light": {
+     "ita": 62.0,
+     "shift": 11.2,
+     "category": "very light"
+    }
+   }
+  },
+  "synthetic_medium": {
+   "ita": 21.5,
+   "category": "tan",
+   "range": [
+    21.5,
+    21.5
+   ],
+   "reliability": "ok",
+   "true_ita": 21.8,
+   "lighting_shifts": {
+    "exposure_x0.7": {
+     "ita": -1.7,
+     "shift": -23.2,
+     "category": "brown"
+    },
+    "exposure_x1.4": {
+     "ita": 36.9,
+     "shift": 15.4,
+     "category": "intermediate"
+    },
+    "warm_light": {
+     "ita": 18.7,
+     "shift": -2.8,
+     "category": "tan"
+    },
+    "cool_light": {
+     "ita": 25.8,
+     "shift": 4.3,
+     "category": "tan"
+    }
+   }
+  },
+  "synthetic_dark": {
+   "ita": -30.4,
+   "category": "dark",
+   "range": [
+    -30.5,
+    -30.4
+   ],
+   "reliability": "ok",
+   "true_ita": -29.1,
+   "lighting_shifts": {
+    "exposure_x0.7": {
+     "ita": -47.2,
+     "shift": -16.8,
+     "category": "dark"
+    },
+    "exposure_x1.4": {
+     "ita": -10.6,
+     "shift": 19.8,
+     "category": "brown"
+    },
+    "warm_light": {
+     "ita": -23.7,
+     "shift": 6.7,
+     "category": "brown"
+    },
+    "cool_light": {
+     "ita": -38.9,
+     "shift": -8.5,
+     "category": "dark"
+    }
+   }
+  },
+  "astronaut_x4": {
+   "ita": 55.9,
+   "category": "very light",
+   "range": [
+    45.4,
+    63.8
+   ],
+   "reliability": "low",
+   "lighting_shifts": {
+    "exposure_x0.7": {
+     "ita": 45.5,
+     "shift": -10.4,
+     "category": "light"
+    },
+    "exposure_x1.4": {
+     "ita": 62.2,
+     "shift": 6.3,
+     "category": "very light"
+    },
+    "warm_light": {
+     "ita": 47.5,
+     "shift": -8.4,
+     "category": "light"
+    },
+    "cool_light": {
+     "ita": 65.9,
+     "shift": 10.0,
+     "category": "very light"
+    }
+   }
+  }
+ },
+ "under_eye_darkness": {
+  "synthetic_light": {
+   "injected": [
+    0,
+    2,
+    4,
+    6,
+    8,
+    12
+   ],
+   "measured": [
+    -0.2,
+    1.8,
+    3.9,
+    5.8,
+    7.5,
+    11.6
+   ],
+   "status": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "fit": {
+    "slope": 0.976,
+    "intercept": -0.14,
+    "r2": 0.999
+   },
+   "with_6_injected_under_lighting_change": [
+    {
+     "exposure_x0.7": 5.7
+    },
+    {
+     "warm_light": 5.8
+    }
+   ]
+  },
+  "synthetic_medium": {
+   "injected": [
+    0,
+    2,
+    4,
+    6,
+    8,
+    12
+   ],
+   "measured": [
+    -0.1,
+    1.9,
+    3.9,
+    5.8,
+    7.7,
+    11.8
+   ],
+   "status": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "fit": {
+    "slope": 0.986,
+    "intercept": -0.09,
+    "r2": 1.0
+   },
+   "with_6_injected_under_lighting_change": [
+    {
+     "exposure_x0.7": 5.8
+    },
+    {
+     "warm_light": 5.8
+    }
+   ]
+  },
+  "synthetic_dark": {
+   "injected": [
+    0,
+    2,
+    4,
+    6,
+    8,
+    12
+   ],
+   "measured": [
+    0.0,
+    1.9,
+    3.6,
+    5.8,
+    7.8,
+    11.7
+   ],
+   "status": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "fit": {
+    "slope": 0.981,
+    "intercept": -0.1,
+    "r2": 0.999
+   },
+   "with_6_injected_under_lighting_change": [
+    {
+     "exposure_x0.7": 5.7
+    },
+    {
+     "warm_light": 5.8
+    }
+   ]
+  },
+  "astronaut_x4": {
+   "injected": [
+    0,
+    2,
+    4,
+    6,
+    8,
+    12
+   ],
+   "measured": [
+    -1.9,
+    0.1,
+    2.0,
+    4.0,
+    6.0,
+    9.9
+   ],
+   "status": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "fit": {
+    "slope": 0.984,
+    "intercept": -1.9,
+    "r2": 1.0
+   },
+   "with_6_injected_under_lighting_change": [
+    {
+     "exposure_x0.7": 4.3
+    },
+    {
+     "warm_light": 4.2
+    }
+   ]
+  }
+ },
+ "dark_spots": {
+  "synthetic_light": {
+   "clean_face_count": 0,
+   "contrast_4": {
+    "count": 5,
+    "on_skin": 14,
+    "found": 5,
+    "recall": 0.357,
+    "false_detections": 0
+   },
+   "contrast_4_dim_light": {
+    "count": 0,
+    "on_skin": 14,
+    "found": 0,
+    "recall": 0.0,
+    "false_detections": 0
+   },
+   "contrast_6": {
+    "count": 14,
+    "on_skin": 15,
+    "found": 14,
+    "recall": 0.933,
+    "false_detections": 0
+   },
+   "contrast_6_dim_light": {
+    "count": 13,
+    "on_skin": 15,
+    "found": 13,
+    "recall": 0.867,
+    "false_detections": 0
+   },
+   "contrast_10": {
+    "count": 15,
+    "on_skin": 15,
+    "found": 15,
+    "recall": 1.0,
+    "false_detections": 0
+   },
+   "contrast_10_dim_light": {
+    "count": 13,
+    "on_skin": 15,
+    "found": 13,
+    "recall": 0.867,
+    "false_detections": 0
+   },
+   "contrast_16": {
+    "count": 15,
+    "on_skin": 15,
+    "found": 15,
+    "recall": 1.0,
+    "false_detections": 0
+   },
+   "contrast_16_dim_light": {
+    "count": 15,
+    "on_skin": 15,
+    "found": 15,
+    "recall": 1.0,
+    "false_detections": 0
+   }
+  },
+  "synthetic_medium": {
+   "clean_face_count": 0,
+   "contrast_4": {
+    "count": 5,
+    "on_skin": 14,
+    "found": 5,
+    "recall": 0.357,
+    "false_detections": 0
+   },
+   "contrast_4_dim_light": {
+    "count": 0,
+    "on_skin": 14,
+    "found": 0,
+    "recall": 0.0,
+    "false_detections": 0
+   },
+   "contrast_6": {
+    "count": 14,
+    "on_skin": 15,
+    "found": 14,
+    "recall": 0.933,
+    "false_detections": 0
+   },
+   "contrast_6_dim_light": {
+    "count": 13,
+    "on_skin": 15,
+    "found": 13,
+    "recall": 0.867,
+    "false_detections": 0
+   },
+   "contrast_10": {
+    "count": 14,
+    "on_skin": 15,
+    "found": 14,
+    "recall": 0.933,
+    "false_detections": 0
+   },
+   "contrast_10_dim_light": {
+    "count": 12,
+    "on_skin": 15,
+    "found": 12,
+    "recall": 0.8,
+    "false_detections": 0
+   },
+   "contrast_16": {
+    "count": 15,
+    "on_skin": 15,
+    "found": 15,
+    "recall": 1.0,
+    "false_detections": 0
+   },
+   "contrast_16_dim_light": {
+    "count": 15,
+    "on_skin": 15,
+    "found": 15,
+    "recall": 1.0,
+    "false_detections": 0
+   }
+  },
+  "synthetic_dark": {
+   "clean_face_count": 0,
+   "contrast_4": {
+    "count": 3,
+    "on_skin": 14,
+    "found": 3,
+    "recall": 0.214,
+    "false_detections": 0
+   },
+   "contrast_4_dim_light": {
+    "count": 0,
+    "on_skin": 14,
+    "found": 0,
+    "recall": 0.0,
+    "false_detections": 0
+   },
+   "contrast_6": {
+    "count": 13,
+    "on_skin": 15,
+    "found": 13,
+    "recall": 0.867,
+    "false_detections": 0
+   },
+   "contrast_6_dim_light": {
+    "count": 13,
+    "on_skin": 15,
+    "found": 13,
+    "recall": 0.867,
+    "false_detections": 0
+   },
+   "contrast_10": {
+    "count": 14,
+    "on_skin": 15,
+    "found": 14,
+    "recall": 0.933,
+    "false_detections": 0
+   },
+   "contrast_10_dim_light": {
+    "count": 14,
+    "on_skin": 15,
+    "found": 14,
+    "recall": 0.933,
+    "false_detections": 0
+   },
+   "contrast_16": {
+    "count": 15,
+    "on_skin": 15,
+    "found": 15,
+    "recall": 1.0,
+    "false_detections": 0
+   },
+   "contrast_16_dim_light": {
+    "count": 15,
+    "on_skin": 15,
+    "found": 15,
+    "recall": 1.0,
+    "false_detections": 0
+   }
+  },
+  "astronaut_x4": {
+   "clean_face_count": 1,
+   "contrast_4": {
+    "count": 2,
+    "on_skin": 7,
+    "found": 2,
+    "recall": 0.286,
+    "false_detections": 0
+   },
+   "contrast_4_dim_light": {
+    "count": 3,
+    "on_skin": 7,
+    "found": 2,
+    "recall": 0.286,
+    "false_detections": 1
+   },
+   "contrast_6": {
+    "count": 3,
+    "on_skin": 5,
+    "found": 2,
+    "recall": 0.4,
+    "false_detections": 1
+   },
+   "contrast_6_dim_light": {
+    "count": 2,
+    "on_skin": 5,
+    "found": 2,
+    "recall": 0.4,
+    "false_detections": 0
+   },
+   "contrast_10": {
+    "count": 6,
+    "on_skin": 9,
+    "found": 6,
+    "recall": 0.667,
+    "false_detections": 0
+   },
+   "contrast_10_dim_light": {
+    "count": 8,
+    "on_skin": 9,
+    "found": 6,
+    "recall": 0.667,
+    "false_detections": 2
+   },
+   "contrast_16": {
+    "count": 7,
+    "on_skin": 7,
+    "found": 7,
+    "recall": 1.0,
+    "false_detections": 0
+   },
+   "contrast_16_dim_light": {
+    "count": 7,
+    "on_skin": 7,
+    "found": 7,
+    "recall": 1.0,
+    "false_detections": 0
+   }
+  }
+ },
+ "redness": {
+  "synthetic_light": {
+   "clean": 0.0,
+   "cheek_a_plus_3": 0.0,
+   "cheek_a_plus_6": 12.9,
+   "cheek_a_plus_10": 17.8,
+   "cheek_a_plus_15": 17.9,
+   "true_patch_percent_of_measured_skin": 17.5,
+   "a_plus_10_under_warm_light": 17.8
+  },
+  "synthetic_medium": {
+   "clean": 0.0,
+   "cheek_a_plus_3": 0.0,
+   "cheek_a_plus_6": 13.5,
+   "cheek_a_plus_10": 17.8,
+   "cheek_a_plus_15": 17.9,
+   "true_patch_percent_of_measured_skin": 17.5,
+   "a_plus_10_under_warm_light": 17.9
+  },
+  "synthetic_dark": {
+   "clean": 0.0,
+   "cheek_a_plus_3": 0.0,
+   "cheek_a_plus_6": 14.1,
+   "cheek_a_plus_10": 17.9,
+   "cheek_a_plus_15": 17.9,
+   "true_patch_percent_of_measured_skin": 17.5,
+   "a_plus_10_under_warm_light": 17.9
+  },
+  "astronaut_x4": {
+   "clean": 0.7,
+   "cheek_a_plus_3": 3.8,
+   "cheek_a_plus_6": 11.9,
+   "cheek_a_plus_10": 23.4,
+   "cheek_a_plus_15": 26.8,
+   "true_patch_percent_of_measured_skin": 26.4,
+   "a_plus_10_under_warm_light": 21.4
+  }
+ },
+ "pores": {
+  "synthetic_light": {
+   "injected_0_per_cm2": 8.3,
+   "injected_20_per_cm2": 28.0,
+   "injected_50_per_cm2": 52.3,
+   "injected_100_per_cm2": 85.7,
+   "fit": {
+    "slope": 0.764,
+    "intercept": 11.09,
+    "r2": 0.993
+   },
+   "smaller_photo_abstains": true
+  },
+  "synthetic_medium": {
+   "injected_0_per_cm2": 6.4,
+   "injected_20_per_cm2": 24.6,
+   "injected_50_per_cm2": 48.9,
+   "injected_100_per_cm2": 83.8,
+   "fit": {
+    "slope": 0.768,
+    "intercept": 8.27,
+    "r2": 0.997
+   },
+   "smaller_photo_abstains": true
+  },
+  "synthetic_dark": {
+   "injected_0_per_cm2": 4.4,
+   "injected_20_per_cm2": 23.7,
+   "injected_50_per_cm2": 49.7,
+   "injected_100_per_cm2": 84.9,
+   "fit": {
+    "slope": 0.799,
+    "intercept": 6.72,
+    "r2": 0.995
+   },
+   "smaller_photo_abstains": true
+  },
+  "astronaut_x4": {
+   "injected_0_per_cm2": 0.2,
+   "injected_20_per_cm2": 18.5,
+   "injected_50_per_cm2": 42.9,
+   "injected_100_per_cm2": 73.5,
+   "fit": {
+    "slope": 0.727,
+    "intercept": 2.9,
+    "r2": 0.991
+   },
+   "smaller_photo_abstains": true
+  }
+ }
+}

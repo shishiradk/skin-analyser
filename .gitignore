@@ -24,6 +24,8 @@ tflite/venv/
 tflite/venv313/
 tflite/out/
 *.tflite
+# the browser camera guide's face detector is part of the site
+!serve/assets/vendor/face-detector.tflite
 
 # ---- Secrets / local config ----
 .env
@@ -69,3 +71,6 @@ deploy/.env
 .agents/
 pytest-cache-files-*/
 reports/*.log
+
+collect_data/
+external_data/

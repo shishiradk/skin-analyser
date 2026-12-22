@@ -1,0 +1,312 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:image/image.dart' as img;
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:skin_analyser/api/client.dart';
+import 'package:skin_analyser/main.dart';
+import 'package:skin_analyser/screens/analysing_screen.dart';
+import 'package:skin_analyser/screens/detail_screen.dart';
+import 'package:skin_analyser/screens/home_screen.dart';
+import 'package:skin_analyser/screens/ingredients_screen.dart';
+import 'package:skin_analyser/screens/progress_screen.dart';
+import 'package:skin_analyser/screens/results_screen.dart';
+import 'package:skin_analyser/screens/routine_screen.dart';
+import 'package:skin_analyser/screens/settings_screen.dart';
+import 'package:skin_analyser/state/app_state.dart';
+import 'package:skin_analyser/theme/skin_theme.dart';
+import 'package:skin_analyser/widgets/common.dart';
+
+import 'helpers.dart';
+
+typedef Handler = Future<http.Response> Function(http.Request req);
+
+final requests = <String>[];
+
+http.Response jsonRes(Object body, [int status = 200]) =>
+    http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json'});
+
+Future<AppState> makeState({Map<String, Object> prefs = const {}, Handler? handler}) async {
+  SharedPreferences.setMockInitialValues(prefs);
+  final p = await SharedPreferences.getInstance();
+  requests.clear();
+  return AppState(p,
+      clientFactory: (u, k) => SkinApiClient(
+            baseUrl: u,
+            apiKey: k,
+            httpClient: MockClient((req) async {
+              requests.add('${req.method} ${req.url.path}');
+              return (handler ?? (_) async => jsonRes({'detail': 'not stubbed'}, 500))(req);
+            }),
+          ));
+}
+
+Widget wrap(AppState s, Widget child) =>
+    AppScope(state: s, child: MaterialApp(theme: skinTheme(), home: Scaffold(body: child)));
+
+Uint8List tinyJpeg() => img.encodeJpg(img.Image(width: 30, height: 40));
+
+void phone(WidgetTester t) {
+  t.view.physicalSize = const Size(390 * 3, 844 * 3);
+  t.view.devicePixelRatio = 3;
+  addTearDown(t.view.reset);
+}
+
+Future<void> scrollTo(WidgetTester t, Finder f) async {
+  await t.scrollUntilVisible(f, 250, scrollable: find.descendant(of: find.byType(ListView).last, matching: find.byType(Scrollable)).first);
+  await t.pump();
+}
+
+Future<void> back(WidgetTester t) async {
+  t.state<NavigatorState>(find.byType(Navigator).last).pop();
+  await t.pumpAndSettle();
+}
+
+Future<void> settle(WidgetTester t, [int frames = 20]) async {
+  for (var i = 0; i < frames; i++) {
+    await t.pump(const Duration(milliseconds: 50));
+  }
+}
+
+void main() {
+  testWidgets('first run: welcome, three questions, then the app', (t) async {
+    phone(t);
+    final s = await makeState();
+    await t.pumpWidget(SkinAnalyserApp(state: s));
+    expect(find.text('Get started'), findsOneWidget);
+    expect(find.textContaining('Know your skin'), findsOneWidget);
+
+    await t.tap(find.text('Get started'));
+    await t.pumpAndSettle();
+    expect(find.text('What would you like help with?'), findsOneWidget);
+    await t.tap(find.text('Acne'));
+    await t.tap(find.text('Continue'));
+    await t.pumpAndSettle();
+    expect(find.text('How does sun affect your skin?'), findsOneWidget);
+    await t.tap(find.text('Burns a little, then tans'));
+    await t.tap(find.text('Continue'));
+    await t.pumpAndSettle();
+    expect(find.text('Keep track of changes?'), findsOneWidget);
+    await t.tap(find.text('Start my first scan'));
+    await settle(t);
+
+    expect(s.onboarded, isTrue);
+    expect(s.focus, ['acne']);
+    expect(s.sunReaction, 'Burns a little, then tans');
+    // The camera opens next (no real camera in a test run, so only its frame shows).
+    expect(find.text('Fit your face in the oval'), findsOneWidget);
+    expect(find.text('Upload'), findsOneWidget);
+  });
+
+  testWidgets('a scan uploads once, polls the same id and lands on results', (t) async {
+    phone(t);
+    var polls = 0;
+    final s = await makeState(
+      prefs: {'onboarded': true},
+      handler: (req) async {
+        if (req.method == 'POST') return jsonRes({'scan_id': 'abc', 'status': 'pending', 'queue': {'ahead': 2, 'eta_seconds': 15.3}}, 202);
+        polls++;
+        if (polls == 1) return jsonRes({'scan_id': 'abc', 'status': 'pending', 'queue': {'ahead': 2, 'running': false, 'eta_seconds': 15.3}});
+        return jsonRes(fixture('scan_ready')..['scan_id'] = 'abc');
+      },
+    );
+    await t.pumpWidget(SkinAnalyserApp(state: s));
+    final nav = t.state<NavigatorState>(find.byType(Navigator).first);
+    nav.push(MaterialPageRoute<void>(builder: (_) => AnalysingScreen(photo: tinyJpeg(), pollEvery: const Duration(seconds: 1))));
+    await t.pump();
+    await t.pump();
+    expect(find.text('Reading your skin'), findsOneWidget);
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.textContaining('2 ahead of you, about 15 s'), findsOneWidget);
+    for (var i = 0; i < 6; i++) {
+      await t.pump(const Duration(milliseconds: 500));
+    }
+    await settle(t, 20);
+
+    expect(requests.where((r) => r == 'POST /v2/scans').length, 1);
+    expect(requests.every((r) => r == 'POST /v2/scans' || r == 'GET /v2/scans/abc'), isTrue);
+    expect(find.text('Nothing needs extra care right now.'), findsOneWidget);
+    await scrollTo(t, find.text('See my routine'));
+    expect(find.text('See my routine'), findsOneWidget);
+    await scrollTo(t, find.textContaining('Research demo'));
+    expect(find.textContaining('Research demo'), findsOneWidget);
+    expect(s.history.length, 1);
+  });
+
+  testWidgets('a 401 on submit explains the key and offers no retry', (t) async {
+    phone(t);
+    final s = await makeState(prefs: {'onboarded': true}, handler: (req) async => jsonRes({'detail': 'bad key'}, 401));
+    await t.pumpWidget(wrap(s, AnalysingScreen(photo: Uint8List(4), pollEvery: Duration.zero)));
+    await settle(t, 5);
+    expect(find.text('Scan stopped'), findsOneWidget);
+    expect(find.textContaining('API key'), findsOneWidget);
+    expect(find.text('Try again'), findsNothing);
+    expect(find.text('Take a new photo'), findsOneWidget);
+  });
+
+  testWidgets('results rows open the detail, beta and face map screens', (t) async {
+    phone(t);
+    final s = await makeState(prefs: {'onboarded': true});
+    final r = readyResult();
+    await s.recordResult(r, at: DateTime(2026, 12, 20));
+    await t.pumpWidget(wrap(s, ResultsScreen(result: r, at: DateTime(2026, 12, 20), onOpenTab: (_) {})));
+    expect(find.text('Scan · 20 Dec · photo quality good'), findsOneWidget);
+    expect(find.text('Breakouts · 82% sure'), findsOneWidget);
+    expect(find.text('Clear'), findsOneWidget);
+    expect(find.text('Fine'), findsWidgets);
+    expect(find.textContaining('Beta checks:'), findsOneWidget);
+
+    await t.tap(find.text('Clear'));
+    await t.pumpAndSettle();
+    expect(find.byType(DetailScreen), findsOneWidget);
+    expect(find.text('What helps'), findsNothing, reason: 'a clear score gets no acne actives');
+    await t.tap(find.text('About this result'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('ACNE04'), findsWidgets);
+    await scrollTo(t, find.textContaining('please see a dermatologist'));
+    expect(find.textContaining('please see a dermatologist'), findsOneWidget);
+    await back(t);
+    await t.pumpAndSettle();
+
+    await t.tap(find.textContaining('Beta checks:'));
+    await t.pumpAndSettle();
+    expect(find.byType(BetaScreen), findsOneWidget);
+    expect(find.text('A little darker than your cheeks'), findsOneWidget);
+    expect(find.textContaining('Not measured on this photo: face too small'), findsOneWidget);
+    await back(t);
+    await t.pumpAndSettle();
+
+    await t.tap(find.byType(FaceMapView).first);
+    await t.pumpAndSettle();
+    expect(find.byType(FaceMapScreen), findsOneWidget);
+    expect(find.text('Lines'), findsOneWidget);
+  });
+
+  testWidgets('a low-quality photo shows retake hints and no routine', (t) async {
+    phone(t);
+    final s = await makeState(prefs: {'onboarded': true});
+    final j = fixture('scan_ready')['result'] as Map<String, dynamic>;
+    final q = (j['image_quality'] as Map).cast<String, dynamic>();
+    q['usable'] = false;
+    ((q['checks'] as List)[2] as Map)['pass'] = false;
+    j['recommendations'] = {'status': 'retake', 'routine': {'am': [], 'pm': []}};
+    final low = readyResultFrom(j);
+    await t.pumpWidget(wrap(s, ResultsScreen(result: low, onOpenTab: (_) {})));
+    expect(find.text('This photo is not reliable enough'), findsOneWidget);
+    expect(find.text('• Hold still'), findsOneWidget);
+    await scrollTo(t, find.text('Retake photo'));
+    expect(find.text('Retake photo'), findsOneWidget);
+  });
+
+  testWidgets('routine ticks are saved per step and counted', (t) async {
+    phone(t);
+    final s = await makeState(prefs: {'onboarded': true});
+    await s.recordResult(readyResult(), at: DateTime(2026, 12, 20, 8));
+    final morning = DateTime(2026, 12, 20, 8);
+    await t.pumpWidget(wrap(s, RoutineScreen(now: () => morning)));
+    expect(find.text("Today's routine"), findsOneWidget);
+    expect(find.text('0 of 4 done'), findsOneWidget);
+    expect(find.text('Broad-spectrum sunscreen SPF 30+'), findsOneWidget);
+    await t.tap(find.text('Broad-spectrum sunscreen SPF 30+'));
+    await t.pump();
+    expect(find.text('1 of 4 done'), findsOneWidget);
+    expect(s.isTicked(morning, 'am', 'spf'), isTrue);
+    await t.tap(find.text('Night'));
+    await t.pump();
+    expect(find.text('0 of 2 done'), findsOneWidget);
+    expect(find.text('1'), findsOneWidget, reason: 'one-week streak');
+  });
+
+  testWidgets('progress shows the verdict, noise band and diary counts', (t) async {
+    phone(t);
+    final s = await makeState(prefs: {'onboarded': true});
+    final base = fixture('scan_ready')['result'] as Map<String, dynamic>;
+    final scores = [62.0, 50.0, 40.0];
+    for (var i = 0; i < scores.length; i++) {
+      final j = jsonDecode(jsonEncode(base)) as Map<String, dynamic>;
+      ((j['metrics'] as List).first as Map)['score'] = scores[i];
+      s.setPendingTags(i == 1 ? ['poor_sleep'] : []);
+      await s.recordResult(readyResultFrom(j), at: DateTime(2026, 12, 6).add(Duration(days: 7 * i)));
+    }
+    await t.pumpWidget(wrap(s, const ProgressScreen()));
+    expect(find.text('Better since 6 Dec'), findsOneWidget);
+    expect(find.textContaining('likely real'), findsOneWidget);
+    expect(find.textContaining('Photo noise band (±8)'), findsOneWidget);
+    expect(find.text('Poor sleep · 1 week'), findsOneWidget);
+    await t.ensureVisible(find.text('Age'));
+    await t.pump();
+    await t.tap(find.text('Age'));
+    await t.pump();
+    expect(find.text('About the same since 6 Dec'), findsOneWidget);
+  });
+
+  testWidgets('ingredient check sends the routine and shows clash and suits', (t) async {
+    phone(t);
+    String? body;
+    final s = await makeState(
+      prefs: {'onboarded': true},
+      handler: (req) async {
+        body = req.body;
+        return jsonRes(fixture('ingredients_check'));
+      },
+    );
+    await s.recordResult(readyResult());
+    await t.pumpWidget(wrap(s, const IngredientsScreen()));
+    await t.enterText(find.byType(TextField), 'Aqua, Niacinamide, Salicylic Acid');
+    await t.tap(find.text('Check'));
+    await settle(t, 5);
+    expect(find.text('Fits your skin, with one clash'), findsOneWidget);
+    expect(find.text('Clash'), findsOneWidget);
+    expect(find.text('Suits'), findsOneWidget);
+    expect(jsonDecode(body!)['scan_id'], '7b57dd6efe014484a1831faceac2e942');
+    expect(jsonDecode(body!)['routine'], contains('sunscreen'));
+  });
+
+  testWidgets('home shows the weekly scan card, routine and latest metrics', (t) async {
+    phone(t);
+    final s = await makeState(prefs: {'onboarded': true});
+    await s.recordResult(readyResult(), at: DateTime(2026, 12, 13, 9));
+    await t.pumpWidget(wrap(s, HomeScreen(onOpenTab: (_) {}, now: () => DateTime(2026, 12, 20, 8))));
+    expect(find.text('Sunday, 20 December'), findsOneWidget);
+    expect(find.text('Good morning'), findsOneWidget);
+    expect(find.text('Weekly scan due today'), findsOneWidget);
+    expect(find.text('Morning routine'), findsOneWidget);
+    expect(find.text('0 of 4'), findsOneWidget);
+    expect(find.text('Oily areas'), findsOneWidget);
+    expect(find.text('18%'), findsOneWidget);
+    expect(find.text('Tip for this week'), findsOneWidget);
+  });
+
+  testWidgets('delete my data erases the server copy, then the phone copy', (t) async {
+    phone(t);
+    final s = await makeState(
+      prefs: {'onboarded': true},
+      handler: (req) async => jsonRes({'subject_id': 'x', 'deleted': 1, 'status': 'erased'}),
+    );
+    await s.setHistoryChoice(keepHistory: true, backupOnServer: true);
+    final sid = s.subjectId!;
+    await s.recordResult(readyResult());
+    await t.pumpWidget(wrap(s, const SettingsScreen()));
+    await scrollTo(t, find.text('Delete my data'));
+    await t.tap(find.text('Delete my data'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Delete'));
+    await settle(t, 5);
+    expect(requests, contains('DELETE /v2/subjects/$sid'));
+    expect(s.history, isEmpty);
+    expect(s.lastResult, isNull);
+    expect(s.subjectId, isNull);
+  });
+
+  testWidgets('the scan tab invites a first scan when there is no result', (t) async {
+    phone(t);
+    final s = await makeState(prefs: {'onboarded': true});
+    await t.pumpWidget(wrap(s, ResultsTab(onOpenTab: (_) {})));
+    expect(find.text('No scan yet'), findsOneWidget);
+    expect(find.text('Start scan'), findsOneWidget);
+  });
+}

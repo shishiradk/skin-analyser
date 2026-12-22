@@ -1,0 +1,250 @@
+{
+ "scans": 9,
+ "usable_scans": 8,
+ "excluded_scans": 1,
+ "metrics": {
+  "acne": {
+   "name": "Breakouts",
+   "points": 8,
+   "noise_band": 8.0,
+   "lower_is_better": true,
+   "first": 62.0,
+   "previous": 40.0,
+   "latest": 40.0,
+   "change_since_first": {
+    "delta": -22.0,
+    "verdict": "better"
+   },
+   "change_since_previous": {
+    "delta": 0.0,
+    "verdict": "within_noise"
+   },
+   "diary": {
+    "poor_sleep": {
+     "with_tag_mean": 53.0,
+     "with_tag_n": 3,
+     "without_tag_mean": 47.4,
+     "without_tag_n": 5
+    },
+    "new_product": {
+     "with_tag_mean": 45.7,
+     "with_tag_n": 6,
+     "without_tag_mean": 61.0,
+     "without_tag_n": 2
+    }
+   }
+  },
+  "wrinkle": {
+   "name": "Lines",
+   "points": 8,
+   "noise_band": 10.0,
+   "lower_is_better": true,
+   "first": 30.0,
+   "previous": 31.0,
+   "latest": 30.0,
+   "change_since_first": {
+    "delta": 0.0,
+    "verdict": "within_noise"
+   },
+   "change_since_previous": {
+    "delta": -1.0,
+    "verdict": "within_noise"
+   },
+   "diary": {
+    "poor_sleep": {
+     "with_tag_mean": 30.3,
+     "with_tag_n": 3,
+     "without_tag_mean": 30.4,
+     "without_tag_n": 5
+    },
+    "new_product": {
+     "with_tag_mean": 30.3,
+     "with_tag_n": 6,
+     "without_tag_mean": 30.5,
+     "without_tag_n": 2
+    }
+   }
+  },
+  "age": {
+   "name": "Perceived age",
+   "points": 8,
+   "noise_band": 3.0,
+   "lower_is_better": null,
+   "first": 27.0,
+   "previous": 27.0,
+   "latest": 27.0,
+   "change_since_first": {
+    "delta": 0.0,
+    "verdict": "within_noise"
+   },
+   "change_since_previous": {
+    "delta": 0.0,
+    "verdict": "within_noise"
+   },
+   "diary": {
+    "poor_sleep": {
+     "with_tag_mean": 27.0,
+     "with_tag_n": 3,
+     "without_tag_mean": 27.0,
+     "without_tag_n": 5
+    },
+    "new_product": {
+     "with_tag_mean": 27.0,
+     "with_tag_n": 6,
+     "without_tag_mean": 27.0,
+     "without_tag_n": 2
+    }
+   }
+  }
+ },
+ "timeline": [
+  {
+   "scan_id": "s0",
+   "created_at": 1792900000.0,
+   "usable": true,
+   "quality_score": 0.85,
+   "tags": [],
+   "values": {
+    "acne": 62.0,
+    "wrinkle": 30.0,
+    "age": 27.0
+   },
+   "skin_type": "oily"
+  },
+  {
+   "scan_id": "s1",
+   "created_at": 1793504800.0,
+   "usable": true,
+   "quality_score": 0.85,
+   "tags": [
+    "poor_sleep"
+   ],
+   "values": {
+    "acne": 60.0,
+    "wrinkle": 31.0,
+    "age": 27.0
+   },
+   "skin_type": "oily"
+  },
+  {
+   "scan_id": "s2",
+   "created_at": 1794109600.0,
+   "usable": true,
+   "quality_score": 0.85,
+   "tags": [
+    "poor_sleep",
+    "new_product"
+   ],
+   "values": {
+    "acne": 57.0,
+    "wrinkle": 30.0,
+    "age": 27.0
+   },
+   "skin_type": "oily"
+  },
+  {
+   "scan_id": "s3",
+   "created_at": 1794714400.0,
+   "usable": false,
+   "quality_score": 0.5,
+   "tags": [
+    "new_product"
+   ],
+   "values": {
+    "acne": 70.0,
+    "wrinkle": 31.0,
+    "age": 27.0
+   },
+   "skin_type": "oily"
+  },
+  {
+   "scan_id": "s4",
+   "created_at": 1795319200.0,
+   "usable": true,
+   "quality_score": 0.85,
+   "tags": [
+    "new_product"
+   ],
+   "values": {
+    "acne": 50.0,
+    "wrinkle": 30.0,
+    "age": 27.0
+   },
+   "skin_type": "oily"
+  },
+  {
+   "scan_id": "s5",
+   "created_at": 1795924000.0,
+   "usable": true,
+   "quality_score": 0.85,
+   "tags": [
+    "new_product"
+   ],
+   "values": {
+    "acne": 45.0,
+    "wrinkle": 31.0,
+    "age": 27.0
+   },
+   "skin_type": "oily"
+  },
+  {
+   "scan_id": "s6",
+   "created_at": 1796528800.0,
+   "usable": true,
+   "quality_score": 0.85,
+   "tags": [
+    "poor_sleep",
+    "new_product"
+   ],
+   "values": {
+    "acne": 42.0,
+    "wrinkle": 30.0,
+    "age": 27.0
+   },
+   "skin_type": "oily"
+  },
+  {
+   "scan_id": "s7",
+   "created_at": 1797133600.0,
+   "usable": true,
+   "quality_score": 0.85,
+   "tags": [
+    "new_product"
+   ],
+   "values": {
+    "acne": 40.0,
+    "wrinkle": 31.0,
+    "age": 27.0
+   },
+   "skin_type": "oily"
+  },
+  {
+   "scan_id": "s8",
+   "created_at": 1797738400.0,
+   "usable": true,
+   "quality_score": 0.85,
+   "tags": [
+    "new_product"
+   ],
+   "values": {
+    "acne": 40.0,
+    "wrinkle": 30.0,
+    "age": 27.0
+   },
+   "skin_type": "oily"
+  }
+ ],
+ "noise_source": "placeholder (repeatability not yet measured - run eval/repeatability.py)",
+ "diary_tags": [
+  "poor_sleep",
+  "stress",
+  "new_product",
+  "period",
+  "travel",
+  "diet_change",
+  "sun_exposure",
+  "exercise"
+ ],
+ "diary_note": "Tagged-vs-untagged means are counts, not causes. With few scans a difference is usually chance.",
+ "basis": "Only scans whose photo passed the quality check are used for trends."
+}

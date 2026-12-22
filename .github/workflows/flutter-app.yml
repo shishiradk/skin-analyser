@@ -1,0 +1,40 @@
+name: Flutter app
+
+# Analyses and tests the mobile app in mobile/, then builds a debug APK you can install on
+# an Android phone: open the run in the Actions tab and download the "skin-analyser-debug-apk"
+# artifact. Runs only when mobile/ (or this file) changes, or by hand.
+
+on:
+  push:
+    paths: ["mobile/**", ".github/workflows/flutter-app.yml"]
+  pull_request:
+    paths: ["mobile/**", ".github/workflows/flutter-app.yml"]
+  workflow_dispatch: {}
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.3"
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - name: Build debug APK
+        run: flutter build apk --debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: skin-analyser-debug-apk
+          path: mobile/build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 14

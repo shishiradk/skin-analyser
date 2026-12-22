@@ -35,7 +35,10 @@ checkpoint, not the 330 MB pretrained download.
 """
 from __future__ import annotations
 
+import math
 import os
+import threading
+import time
 import warnings
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -48,10 +51,16 @@ import torch.nn.functional as F
 
 try:                      # package import (uvicorn serve.api:app)
     from . import quality
+    from . import concerns
     from . import lighting
 except ImportError:       # flat/script import
     import quality
+    import concerns
     import lighting
+
+# Rule-based skin tone + beta checks (serve/concerns.py). On by default; BETA_CONCERNS=0 turns
+# them off (the models are unaffected).
+BETA_CONCERNS = os.environ.get("BETA_CONCERNS", "1").lower() not in ("0", "false", "no")
 
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
@@ -165,10 +174,65 @@ def _state_dict(ckpt):
 _Box = Tuple[float, float, float, float]
 
 
-def _clip_crop(img: np.ndarray, x1: float, y1: float, x2: float, y2: float) -> Optional[np.ndarray]:
+_Rect = Tuple[int, int, int, int]   # x1, y1, x2, y2 in original-image pixels (x2/y2 exclusive)
+
+
+def _clip_rect(img: np.ndarray, x1: float, y1: float, x2: float, y2: float) -> Optional[_Rect]:
+    """The pixel rectangle _clip_crop slices, or None when it degenerates below 24 px."""
     h, w = img.shape[:2]
     x1, y1, x2, y2 = int(max(0, x1)), int(max(0, y1)), int(min(w, x2)), int(min(h, y2))
-    return img[y1:y2, x1:x2] if (x2 - x1 >= 24 and y2 - y1 >= 24) else None
+    return (x1, y1, x2, y2) if (x2 - x1 >= 24 and y2 - y1 >= 24) else None
+
+
+def _clip_crop(img: np.ndarray, x1: float, y1: float, x2: float, y2: float) -> Optional[np.ndarray]:
+    r = _clip_rect(img, x1, y1, x2, y2)
+    return None if r is None else img[r[1]:r[3], r[0]:r[2]]
+
+
+# Where each axis-aligned regime sits in the ORIGINAL image. The face-map overlay needs this:
+# a segmentation mask is produced in crop space, and drawing it back on the photo means knowing
+# exactly which rectangle that crop was. Rotating (`aligned*`) regimes have no rectangle, so a
+# model served one of those simply gets no overlay rather than a misplaced one.
+def _rect_serve(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[_Rect]:
+    bx, by, bw, bh = box
+    return _clip_rect(img, bx - 0.25 * bw, by - 0.45 * bh, bx + 1.25 * bw, by + 1.20 * bh)
+
+
+def _rect_box(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[_Rect]:
+    bx, by, bw, bh = box
+    return _clip_rect(img, bx, by, bx + bw, by + bh)
+
+
+def _rect_sq(k: float):
+    def f(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[_Rect]:
+        bx, by, bw, bh = box
+        cx, cy, side = bx + bw / 2, by + bh / 2, k * max(bw, bh)
+        return _clip_rect(img, cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
+    return f
+
+
+def _rect_match(frac: float):
+    """The rectangle `_crop_match` slices; the whole image when it is already framed that tightly."""
+    def f(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[_Rect]:
+        bx, by, bw, bh = box
+        h, w = img.shape[:2]
+        side = float(np.sqrt(max(bw * bh, 1.0) / frac))
+        if side >= min(h, w):
+            return (0, 0, w, h)
+        cx, cy = bx + bw / 2, by + bh / 2
+        x1 = float(np.clip(cx - side / 2, 0, w - side))
+        y1 = float(np.clip(cy - side / 2, 0, h - side))
+        return _clip_rect(img, x1, y1, x1 + side, y1 + side)
+    return f
+
+
+def _rect_full(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[_Rect]:
+    h, w = img.shape[:2]
+    return (0, 0, w, h)
+
+
+def _slice(img: np.ndarray, r: Optional[_Rect]) -> Optional[np.ndarray]:
+    return None if r is None else img[r[1]:r[3], r[0]:r[2]]
 
 
 def _crop_full(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
@@ -193,34 +257,28 @@ def _crop_match(frac: float):
     (paired +21.7 pp, CI [+16.4, +26.8]) and cost -0.3 pp (CI [-2.0, +1.0]) on the original
     framing. Absolute accuracies are inflated (most of those images were training images); the
     paired differences are the measurement."""
+    rect = _rect_match(frac)
+
     def f(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
-        bx, by, bw, bh = box
         h, w = img.shape[:2]
-        side = float(np.sqrt(max(bw * bh, 1.0) / frac))
-        if side >= min(h, w):
-            return img
-        cx, cy = bx + bw / 2, by + bh / 2
-        x1 = float(np.clip(cx - side / 2, 0, w - side))
-        y1 = float(np.clip(cy - side / 2, 0, h - side))
-        return _clip_crop(img, x1, y1, x1 + side, y1 + side)
+        r = rect(img, box, lm)
+        return img if r == (0, 0, w, h) else _slice(img, r)
     return f
 
 
 def _crop_serve(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
-    bx, by, bw, bh = box
-    return _clip_crop(img, bx - 0.25 * bw, by - 0.45 * bh, bx + 1.25 * bw, by + 1.20 * bh)
+    return _slice(img, _rect_serve(img, box, lm))
 
 
 def _crop_box(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
-    bx, by, bw, bh = box
-    return _clip_crop(img, bx, by, bx + bw, by + bh)
+    return _slice(img, _rect_box(img, box, lm))
 
 
 def _crop_sq(k: float):
+    rect = _rect_sq(k)
+
     def f(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
-        bx, by, bw, bh = box
-        cx, cy, side = bx + bw / 2, by + bh / 2, k * max(bw, bh)
-        return _clip_crop(img, cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
+        return _slice(img, rect(img, box, lm))
     return f
 
 
@@ -253,7 +311,58 @@ _CROP_REGIMES = {
     **{f"sq{k}": _crop_sq(k) for k in (1.0, 1.2, 1.4, 1.6)},
     **{f"aligned{k}": _crop_aligned(k) for k in (1.0, 1.2, 1.4)},
 }
+# Same keys minus the rotating regimes. Kept in step with _CROP_REGIMES by a test.
+_CROP_RECTS = {
+    "full": _rect_full,
+    "match0.21": _rect_match(0.21),
+    "serve": _rect_serve,
+    "box": _rect_box,
+    **{f"sq{k}": _rect_sq(k) for k in (1.0, 1.2, 1.4, 1.6)},
+}
 DEFAULT_CROP_REGIME = "serve"
+
+
+# ----------------------------------------------------------------------------
+# Face-map overlay
+#
+# The two segmenters already produce per-pixel masks; until now the API threw them away and
+# kept only a percentage. These helpers turn a mask into a small PNG plus the rectangle of the
+# original photo it covers, so any client can draw it straight back on the face.
+#
+# Encoding: a 4-channel PNG, white RGB, the mask in alpha. The client tints it with its own
+# colour (canvas `source-in`), so colours are a UI decision, not baked into the API.
+# ----------------------------------------------------------------------------
+OVERLAY_MAX_SIDE = {"wrinkle": 768, "oily_seg": 512}
+
+
+def _overlay_png(mask: np.ndarray, out_w: int, out_h: int, boost: float = 1.0) -> str:
+    """mask: HxW float in [0,1] (model space) -> base64 data-URL PNG at out_w x out_h.
+
+    Downscaling uses area averaging, then `boost` lifts partial coverage so 1-2 px wrinkle
+    lines survive a 1024 -> 768 resize instead of vanishing under a hard threshold."""
+    import base64
+
+    m = cv2.resize(mask.astype(np.float32), (out_w, out_h), interpolation=cv2.INTER_AREA)
+    a = (np.clip(m * boost, 0.0, 1.0) * 255).astype(np.uint8)
+    bgra = np.dstack([np.full_like(a, 255)] * 3 + [a])
+    ok, buf = cv2.imencode(".png", bgra, [cv2.IMWRITE_PNG_COMPRESSION, 9])
+    if not ok:
+        raise ValueError("png encode failed")
+    return "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
+
+
+def _overlay_layer(layer_id: str, label: str, source: str, mask: np.ndarray, rect: _Rect,
+                   max_side: int, boost: float = 1.0, **extra) -> Dict:
+    x1, y1, x2, y2 = rect
+    cw, ch = x2 - x1, y2 - y1
+    s = min(1.0, max_side / float(max(cw, ch)))
+    ow, oh = max(1, int(round(cw * s))), max(1, int(round(ch * s)))
+    out = {"id": layer_id, "label": label, "source": source,
+           "bbox": [int(x1), int(y1), int(x2), int(y2)],
+           "size": [ow, oh],
+           "png": _overlay_png(mask, ow, oh, boost)}
+    out.update(extra)
+    return out
 
 
 def _read_age_meta(ckpt):
@@ -311,6 +420,61 @@ def _preprocess(img_rgb: np.ndarray, size: int) -> torch.Tensor:
     return torch.from_numpy(x).permute(2, 0, 1).unsqueeze(0)
 
 
+def classify_logits(logits: torch.Tensor, labels: List[str], temperature: Optional[float] = None,
+                    basis: Optional[str] = None) -> Dict:
+    """Logits -> the classifier dict, with optional temperature scaling.
+
+    Temperature scaling (Guo et al. 2017) divides the logits by one constant fitted on held-out
+    data. It never changes WHICH class wins - only how sure the model claims to be - so it is
+    the safe way to make `confidence` and the 0.5 `low_confidence` line mean something. Without
+    a fitted temperature the probabilities are the raw softmax, and `calibration` says so."""
+    t = float(temperature) if temperature else 1.0
+    probs = F.softmax(logits.float() / t, dim=-1)
+    idx = int(probs.argmax())
+    conf = round(float(probs[idx]), 4)
+    srt = sorted((float(p) for p in probs), reverse=True)
+    return {
+        "class_index": idx,
+        "label": labels[idx],
+        "confidence": conf,
+        "low_confidence": conf < 0.5,
+        # gap between the top two classes: a 0.48 / 0.46 split is a coin toss even above 0.5
+        "margin": round(srt[0] - (srt[1] if len(srt) > 1 else 0.0), 4),
+        "probabilities": {labels[i]: round(float(probs[i]), 4) for i in range(len(labels))},
+        "calibration": {
+            "calibrated": temperature is not None,
+            "temperature": round(t, 4),
+            "basis": (basis or "temperature scaling") if temperature is not None else
+                     "raw softmax - no temperature has been fitted for this checkpoint yet "
+                     "(eval/calibrate.py), so confidence is the model's own, uncalibrated claim",
+        },
+    }
+
+
+# A wrinkle coverage within this log-distance of a band edge (~ +/-20%) is "borderline": the
+# severity label could flip on a re-take. Chosen, not fitted - eval/repeatability.py is how to
+# replace it with a measured photo-to-photo spread.
+WRINKLE_BORDERLINE_LOG = math.log(1.20)
+
+
+def wrinkle_band_margin(coverage: float, thresholds) -> Dict:
+    """Distance from the wrinkle coverage to the nearest severity-band edge."""
+    try:
+        thr = [float(t) for t in thresholds if float(t) > 0]
+    except Exception:
+        thr = []
+    if not thr:
+        return {"nearest_edge": None, "log_ratio": None, "relative": None}
+    c = max(float(coverage), 1e-6)
+    nearest = min(thr, key=lambda t: abs(math.log(c / t)))
+    lr = abs(math.log(c / nearest))
+    return {"nearest_edge": round(nearest, 5), "log_ratio": round(lr, 4),
+            "relative": round(c / nearest - 1.0, 3),
+            "basis": "how far coverage sits from the nearest severity-band edge; under "
+                     f"{round((math.exp(WRINKLE_BORDERLINE_LOG) - 1) * 100)}% away the band "
+                     "could flip on a re-take, so low_confidence is set"}
+
+
 # ----------------------------------------------------------------------------
 # Analyzer
 # ----------------------------------------------------------------------------
@@ -357,6 +521,12 @@ class SkinAnalyzer:
     def __init__(self, checkpoint_dir: str = "checkpoints", device: Optional[str] = None):
         self.dir = Path(checkpoint_dir)
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+        # On a shared CPU host torch sizes its thread pool from the HOST's cores, not the
+        # container's 2 vCPUs, and the oversubscribed threads fight each other. TORCH_THREADS
+        # (set in deploy/Dockerfile) pins it; unset leaves torch's own default.
+        n = os.environ.get("TORCH_THREADS", "").strip()
+        if self.device.type == "cpu" and n.isdigit() and int(n) > 0:
+            torch.set_num_threads(int(n))
         self.models: Dict[str, nn.Module] = {}
         self.sizes: Dict[str, int] = {}
         self.loaded: List[str] = []
@@ -375,8 +545,16 @@ class SkinAnalyzer:
         self.age_ensemble: Optional[Dict] = None
         self._age_primary_file: Optional[str] = None
         self._age_alt_file: Optional[str] = None
+        # Temperature-scaling constants per classifier, read from the checkpoint key
+        # `temperature` (fitted by eval/calibrate.py on the held-out split). 1.0 = the raw
+        # softmax, which is what every checkpoint carries until someone runs the fit.
+        self.temperature: Dict[str, float] = {}
+        self.calibration_basis: Dict[str, str] = {}
         self.face_init_error: Optional[str] = None
         self.last_face_status: str = "not_run"
+        # cv2.FaceDetectorYN keeps per-call state (setInputSize); the live-guidance endpoint
+        # and the inference worker call it from different threads.
+        self._face_lock = threading.Lock()
         self._face_backend: Optional[str] = None
         self._face_detector = self._build_face_detector()
         self._load_all()
@@ -466,6 +644,14 @@ class SkinAnalyzer:
                         continue
                     self.age_ensemble = ens
                 else:
+                    if key in ("skin_type", "acne_severity") and isinstance(ckpt, dict):
+                        t = ckpt.get("temperature")
+                        if isinstance(t, (int, float)) and 0.05 <= float(t) <= 20.0:
+                            self.temperature[key] = float(t)
+                            self.calibration_basis[key] = str(
+                                ckpt.get("temperature_basis") or "temperature scaling")
+                        elif t is not None:
+                            warnings.warn(f"[{key}] ignoring out-of-range temperature {t!r}")
                     # a checkpoint that names its training crop is served that crop
                     regime = ckpt.get("crop_regime") if isinstance(ckpt, dict) else None
                     if isinstance(regime, str) and regime in _CROP_REGIMES:
@@ -519,7 +705,21 @@ class SkinAnalyzer:
             self.face_init_error = (self.face_init_error or "") + f" | haar {type(e).__name__}: {e}"
         return None
 
+    def detect_face(self, image_rgb: np.ndarray, record_status: bool = False):
+        """Public, thread-safe detection for callers outside analyze() (live guidance).
+        Does not overwrite `last_face_status` unless asked, so /health keeps reporting the
+        last real analysis rather than the last preview frame."""
+        prev = self.last_face_status
+        out = self._detect_face(image_rgb)
+        if not record_status:
+            self.last_face_status = prev
+        return out
+
     def _detect_face(self, image_rgb: np.ndarray):
+        with self._face_lock:
+            return self._detect_face_locked(image_rgb)
+
+    def _detect_face_locked(self, image_rgb: np.ndarray):
         """Return (box, landmarks) for the largest detected face, or (None, None).
 
         `box` is the RAW detector box (x, y, w, h) in ORIGINAL-image pixels. `landmarks` is
@@ -571,6 +771,20 @@ class SkinAnalyzer:
         crop = _CROP_REGIMES[regime](image_rgb, box, lm)
         return crop if crop is not None else image_rgb
 
+    def _rect_for(self, key: str, image_rgb: np.ndarray, box, lm) -> Optional[_Rect]:
+        """Where _crop_for's crop sits in the original image, for drawing masks back on it.
+        Mirrors _crop_for's fallbacks exactly (no face / degenerate crop -> whole image).
+        None for a rotating regime, whose crop is not a rectangle of the photo."""
+        full = (0, 0, image_rgb.shape[1], image_rgb.shape[0])
+        if box is None:
+            return full
+        regime = self.crop_regime.get(key, DEFAULT_CROP_REGIME)
+        fn = _CROP_RECTS.get(regime)
+        if fn is None:
+            return None
+        r = fn(image_rgb, box, lm)
+        return r if r is not None else full
+
     def _detect_and_crop_face(self, image_rgb: np.ndarray):
         """Compatibility shim for callers that want one default crop: (crop, found, box)."""
         box, lm = self._detect_face(image_rgb)
@@ -583,8 +797,8 @@ class SkinAnalyzer:
         return crop, True, box
 
     # -- inference ----------------------------------------------------------
-    @torch.no_grad()
-    def analyze(self, image_rgb: np.ndarray) -> Dict:
+    @torch.inference_mode()
+    def analyze(self, image_rgb: np.ndarray, overlays: bool = True) -> Dict:
         if image_rgb.dtype != np.uint8:
             image_rgb = np.clip(image_rgb, 0, 255).astype(np.uint8)
         # Detect once; crop PER MODEL. Each model is fed the crop geometry its checkpoint
@@ -597,37 +811,135 @@ class SkinAnalyzer:
                      # assessed on the ORIGINAL upload (the geometric checks need original
                      # pixels), using the box this same detection produced — so the quality
                      # gate and the models can never disagree about which face was analysed.
-                     "image_quality": quality.assess(image_rgb, face_box, face_found),
+                     "image_quality": quality.assess(image_rgb, face_box, face_found, face_lm),
                      "_loaded": list(self.loaded), "_missing": list(self.missing),
                      "_crop_regime": {k: self.crop_regime.get(k, DEFAULT_CROP_REGIME)
                                       for k in self.loaded}}
 
+        # Per-model wall time, so latency claims are measured rather than guessed.
+        timing: Dict[str, float] = {}
+        t = time.perf_counter()
+
+        def lap(key: str) -> None:
+            nonlocal t
+            now = time.perf_counter()
+            timing[key] = round((now - t) * 1000.0, 1)
+            t = now
+
+        lap("detect_and_quality")
         if "skin_type" in self.models:
             out["skin_type"] = self._classify("skin_type", crop("skin_type"), self.SKIN_TYPES)
+            lap("skin_type")
         if "acne_severity" in self.models:
             r = self._classify("acne_severity", crop("acne_severity"), self.ACNE_GRADES)
             r["grade"] = r.pop("class_index")
             out["acne"] = r
+            lap("acne_severity")
+        masks: Dict[str, np.ndarray] = {}
         if "wrinkle" in self.models:
             out["wrinkle"] = self._wrinkle_from_seg(crop("wrinkle"))
+            masks["wrinkle"] = out["wrinkle"].pop("_mask")
+            lap("wrinkle")
         if "age" in self.models:
             out["age"] = self._estimate_age({k: crop(k) for k in self._AGE_KEYS if k in self.models})
+            lap("age")
         if "oily_seg" in self.models:
             out["oily_regions"] = self._segment(crop("oily_seg"))
+            masks["oily_seg"] = out["oily_regions"].pop("_mask")
+            lap("oily_seg")
+        concern_layers: List[Dict] = []
+        if BETA_CONCERNS:
+            # Rule-based, no weights: skin tone (ITA) + the beta checks. See serve/concerns.py.
+            skin = self._face_skin_mask(image_rgb, face_box, face_lm, masks)
+            c = concerns.measure(image_rgb, face_lm, out["image_quality"], face_skin_mask=skin,
+                                 overlays=overlays)
+            out["skin_tone"] = c["skin_tone"]
+            out["beta"] = c["beta"]
+            out["not_measured"] = c.get("not_measured", {})
+            concern_layers = c.get("layers", [])
+            lap("concerns")
+        if overlays:
+            out["overlays"] = self._build_overlays(image_rgb, face_box, face_lm, masks, out)
+            out["overlays"]["layers"].extend(concern_layers)
+            lap("overlays")
+        timing["total"] = round(sum(timing.values()), 1)
+        out["_timing_ms"] = timing
+        out["_threads"] = torch.get_num_threads()
         return out
+
+    def _face_skin_mask(self, image_rgb: np.ndarray, box, lm, masks: Dict[str, np.ndarray]):
+        """Face pixels (t-zone + rest of face) from the region segmenter, in photo pixels, so
+        the colour measurements skip hair and background. None when that model is absent or
+        its crop rotates - concerns.py then relies on its colour rule alone."""
+        m = masks.get("oily_seg")
+        if m is None:
+            return None
+        try:
+            rect = self._rect_for("oily_seg", image_rgb, box, lm)
+            if rect is None:
+                return None
+            x1, y1, x2, y2 = rect
+            full = np.zeros(image_rgb.shape[:2], np.uint8)
+            full[y1:y2, x1:x2] = cv2.resize((m > 0).astype(np.uint8), (x2 - x1, y2 - y1),
+                                            interpolation=cv2.INTER_NEAREST)
+            return full if full.any() else None
+        except Exception:  # pragma: no cover - defensive
+            return None
+
+    def _build_overlays(self, image_rgb: np.ndarray, box, lm, masks: Dict[str, np.ndarray],
+                        out: Dict) -> Dict:
+        """Masks -> drawable layers in original-image coordinates. Never fails the scan: an
+        overlay is a display aid, so any problem drops that layer and says why."""
+        h, w = image_rgb.shape[:2]
+        layers: List[Dict] = []
+        skipped: Dict[str, str] = {}
+        for key, mask in masks.items():
+            try:
+                rect = self._rect_for(key, image_rgb, box, lm)
+                if rect is None:
+                    skipped[key] = (f"crop regime {self.crop_regime.get(key)!r} rotates the face, "
+                                    "so its mask has no rectangle on the photo")
+                    continue
+                if key == "wrinkle":
+                    w_out = out.get("wrinkle") or {}
+                    layers.append(_overlay_layer(
+                        "wrinkle", "Lines", "wrinkle", mask, rect,
+                        OVERLAY_MAX_SIDE["wrinkle"], boost=2.5,
+                        percent=w_out.get("coverage_percent"), percent_of="crop",
+                        default_on=True))
+                elif key == "oily_seg":
+                    o = out.get("oily_regions") or {}
+                    areas = o.get("class_areas") or {}
+                    face = float(areas.get("t_zone", 0)) + float(areas.get("general_oily", 0))
+                    rest = round(float(areas.get("general_oily", 0)) / face * 100, 1) if face > 1e-6 else 0.0
+                    layers.append(_overlay_layer(
+                        "t_zone", "T-zone", "oily_seg", (mask == 1).astype(np.float32), rect,
+                        OVERLAY_MAX_SIDE["oily_seg"],
+                        percent=o.get("t_zone_percent_of_face"), percent_of="face",
+                        default_on=True))
+                    layers.append(_overlay_layer(
+                        "face_rest", "Rest of face", "oily_seg", (mask == 2).astype(np.float32),
+                        rect, OVERLAY_MAX_SIDE["oily_seg"],
+                        percent=rest, percent_of="face", default_on=False))
+            except Exception as e:  # pragma: no cover - defensive
+                skipped[key] = f"{type(e).__name__}: {e}"
+        return {
+            "image_size": [int(w), int(h)],
+            "layers": layers,
+            "skipped": skipped,
+            "no_map": ["skin_type", "acne"],
+            "no_map_reason": "Skin type and breakouts are whole-face grades from classifiers; "
+                             "they do not say where on the face, so they have no map.",
+            "how_to_draw": "Each layer's PNG holds the mask in its alpha channel. Draw it scaled "
+                           "into `bbox` ([x1, y1, x2, y2], pixels of the uploaded image after "
+                           "EXIF rotation) and tint it with any colour.",
+        }
 
     def _classify(self, key: str, img: np.ndarray, labels: List[str]) -> Dict:
         x = _preprocess(img, self.sizes[key]).to(self.device)
-        probs = F.softmax(self.models[key](x), dim=1)[0].cpu()
-        idx = int(probs.argmax())
-        conf = round(float(probs[idx]), 4)
-        return {
-            "class_index": idx,
-            "label": labels[idx],
-            "confidence": conf,
-            "low_confidence": conf < 0.5,
-            "probabilities": {labels[i]: round(float(probs[i]), 4) for i in range(len(labels))},
-        }
+        logits = self.models[key](x)
+        return classify_logits(logits[0].cpu(), labels, self.temperature.get(key),
+                               self.calibration_basis.get(key))
 
     def _expected_age(self, key: str, img: np.ndarray) -> float:
         """Expected value over the 101 bins for one age member, fed its own crop."""
@@ -704,17 +1016,26 @@ class SkinAnalyzer:
         else:
             conf = 1.0 - round(float(prob.max()), 4)
             basis = "1 - max sigmoid probability (empty mask: no pixel exceeded 0.5)"
+        # `conf` above can never fall below 0.5 by construction (it averages only pixels that
+        # already passed 0.5), so `conf < 0.5` never fired. The honest uncertainty for a
+        # severity BAND is how close the coverage sits to a band edge: see wrinkle_band_margin.
+        margin = wrinkle_band_margin(coverage, thr)
+        borderline = (margin["log_ratio"] is not None
+                      and margin["log_ratio"] < WRINKLE_BORDERLINE_LOG)
         return {
             "severity_class": sev,
             "label": self.WRINKLE_LEVELS[sev],
             "coverage_percent": round(coverage * 100, 2),
             "confidence": conf,
             "confidence_basis": basis,
-            "low_confidence": conf < 0.5,
+            "low_confidence": bool(borderline),
+            "band_margin": margin,
             # the GT coverage quartiles this severity was bucketed against; schema.py turns a
             # raw coverage into a percentile of the training distribution using them
             "_thresholds": [float(t) for t in thr],
             "method": "segmentation (Dice 0.63 @1024px, FFHQ-Wrinkle manual masks)",
+            # model-space binary mask; analyze() pops it into the face-map overlay
+            "_mask": mask.cpu().numpy().astype(np.float32),
         }
 
     def _segment(self, img: np.ndarray) -> Dict:
@@ -749,4 +1070,6 @@ class SkinAnalyzer:
             "measures": "anatomical T-zone region (oil-prone by dermatological convention); "
                         "NOT a measurement of oil, sebum or shine",
             "for_skin_type_see": "skin_type",
+            # model-space class map (0 bg, 1 t_zone, 2 rest of face); popped by analyze()
+            "_mask": mask,
         }

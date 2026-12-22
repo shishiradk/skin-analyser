@@ -131,6 +131,26 @@ FRAMING_SMALL_ZERO = 0.02
 FRAMING_LARGE_ZERO = 0.70
 FRAMING_PASS = (0.08, 0.42)
 
+# frontality WITH landmarks (YuNet's 5 points). When the detector gives landmarks we stop
+# guessing from box shape and measure two things that actually exist in the picture:
+#   roll  - the angle of the eye line, in real degrees (atan2 of the two eye centres)
+#   yaw   - how far the nose tip sits off the eye midpoint, as a fraction of the inter-eye
+#           distance, turned into an ESTIMATED angle with a simple head model (the nose tip
+#           sits ~NOSE_DEPTH_IOD inter-eye distances in front of the eye plane, so a turn of
+#           theta moves it sideways by NOSE_DEPTH_IOD * sin(theta) eye-widths).
+# Roll is a measurement; yaw is still an estimate (the head model is an average face), and the
+# hint says which is which. Pitch (looking up/down) is not measured.
+NOSE_DEPTH_IOD = 0.6
+ROLL_DEG_PASS = 10.0
+YAW_DEG_PASS = 15.0
+
+# colour cast: mean chroma of the face crop in CIELAB (OpenCV's 8-bit Lab, a/b centred on 128).
+# Skin is naturally warm, so the neutral point is shifted toward +a/+b. This is ADVISORY: it
+# never changes `usable`, because no model here was validated against white balance, but a
+# strong tint is exactly what makes "redness" or "oily" calls unreliable on any skin model.
+SKIN_AB_NEUTRAL = (14.0, 18.0)   # typical (a*, b*) of skin under daylight, Lab units
+COLOR_CAST_WARN = 14.0           # Lab distance from that point that counts as a visible tint
+
 CHECK_IDS: Tuple[str, ...] = (
     "face_detected", "face_size", "sharpness", "exposure", "frontality", "framing",
 )
@@ -443,6 +463,94 @@ def _check_frontality(box: Optional[FaceBox]) -> Dict[str, Any]:
     return _check("frontality", passed, score, f"{int(round(deg))} deg tilt", hint)
 
 
+def _sanitize_landmarks(landmarks: Optional[Any]) -> Optional[np.ndarray]:
+    """YuNet's 5x2 landmark array (right eye, left eye, nose, mouth corners) or None."""
+    if landmarks is None:
+        return None
+    try:
+        lm = np.asarray(landmarks, dtype=np.float64).reshape(-1, 2)
+    except Exception:
+        return None
+    if lm.shape[0] < 3 or not np.all(np.isfinite(lm[:3])):
+        return None
+    return lm
+
+
+def landmark_pose(landmarks: Optional[Any]) -> Optional[Dict[str, float]]:
+    """Roll (measured) and yaw (estimated) in degrees from the eyes and nose tip, or None.
+
+    Signs are in IMAGE terms (the unmirrored photo): positive roll = the image-right eye sits
+    lower; positive yaw = the nose tip sits to the image-right of the eye midpoint. Callers
+    that talk to a person should not turn these into left/right words - a selfie preview is
+    mirrored, so "turn left" would be wrong half the time."""
+    lm = _sanitize_landmarks(landmarks)
+    if lm is None:
+        return None
+    (ax, ay), (bx, by), (nx, ny) = lm[0], lm[1], lm[2]
+    # YuNet labels the subject's right eye first, which is on the IMAGE left; order them by x
+    if ax > bx:
+        ax, ay, bx, by = bx, by, ax, ay
+    dx, dy = bx - ax, by - ay
+    iod = math.hypot(dx, dy)
+    if iod < 4.0:
+        return None
+    roll = math.degrees(math.atan2(dy, dx))
+    # project the nose offset onto the eye line, so a tilted head is not read as a turned one
+    mx, my = (ax + bx) / 2.0, (ay + by) / 2.0
+    along = ((nx - mx) * dx + (ny - my) * dy) / iod
+    rel = along / iod
+    yaw = math.degrees(math.asin(max(-1.0, min(1.0, rel / NOSE_DEPTH_IOD))))
+    return {"roll_deg": _r(roll, 1), "yaw_deg": _r(yaw, 1), "inter_eye_px": _r(iod, 1)}
+
+
+def _check_frontality_landmarks(pose: Dict[str, float]) -> Dict[str, Any]:
+    """Head pose from landmarks (see landmark_pose). The `value` keeps the contract shape
+    ("N deg tilt"), reporting the larger of |roll| and |yaw|."""
+    roll, yaw = abs(pose["roll_deg"]), abs(pose["yaw_deg"])
+    # put both on the same pass scale: 0.5 exactly when the worse one sits on its threshold
+    roll_s = _pass_ramp(roll, ROLL_DEG_PASS * 2.0, ROLL_DEG_PASS, 0.0)
+    yaw_s = _pass_ramp(yaw, YAW_DEG_PASS * 2.0, YAW_DEG_PASS, 0.0)
+    score = min(roll_s, yaw_s)
+    passed = roll <= ROLL_DEG_PASS and yaw <= YAW_DEG_PASS
+    if roll > ROLL_DEG_PASS and roll_s <= yaw_s:
+        hint = "Keep your head level - your eyes should be on one horizontal line"
+    elif yaw > YAW_DEG_PASS:
+        hint = "Turn your face to look straight into the camera"
+    else:
+        hint = "Keep looking straight at the camera"
+    hint += (f" (eye-line tilt {int(round(roll))} deg measured from landmarks; head turn "
+             f"~{int(round(yaw))} deg estimated from nose position)")
+    return _check("frontality", passed, score, f"{int(round(max(roll, yaw)))} deg tilt", hint)
+
+
+def color_cast(crop_rgb: Optional[np.ndarray]) -> Optional[Dict[str, Any]]:
+    """Advisory white-balance check on the face crop. Returns None when it cannot measure."""
+    if crop_rgb is None or crop_rgb.size == 0:
+        return None
+    try:
+        lab = cv2.cvtColor(np.ascontiguousarray(crop_rgb[:, :, :3]), cv2.COLOR_RGB2LAB)
+    except Exception:
+        return None
+    a = float(lab[:, :, 1].mean()) - 128.0
+    b = float(lab[:, :, 2].mean()) - 128.0
+    da, db = a - SKIN_AB_NEUTRAL[0], b - SKIN_AB_NEUTRAL[1]
+    dist = math.hypot(da, db)
+    tint = "none"
+    if dist >= COLOR_CAST_WARN:
+        # name the dominant direction in plain words
+        if abs(db) >= abs(da):
+            tint = "yellow / orange (warm indoor light)" if db > 0 else "blue (cool light or shade)"
+        else:
+            tint = "red / magenta" if da > 0 else "green (fluorescent light)"
+    return {
+        "a": _r(a, 1), "b": _r(b, 1), "distance": _r(dist, 1),
+        "tinted": dist >= COLOR_CAST_WARN, "tint": tint,
+        "hint": ("Light looks tinted " + tint + " - daylight from a window gives truer skin colour"
+                 if dist >= COLOR_CAST_WARN else "Light colour looks neutral"),
+        "affects_usable": False,
+    }
+
+
 def _check_framing(box: Optional[FaceBox], w: int, h: int) -> Dict[str, Any]:
     """Face area as a share of the frame. Small = subject too far; large = the EXPANDED crop
     the analyzer feeds the models probably cuts the forehead, which is exactly where the
@@ -493,7 +601,8 @@ def _warning_for(chk: Dict[str, Any]) -> str:
 # ----------------------------------------------------------------------------
 def assess(image_rgb: np.ndarray,
            face_box: Optional[Sequence[float]] = None,
-           face_found: Optional[bool] = None) -> Dict[str, Any]:
+           face_found: Optional[bool] = None,
+           landmarks: Optional[Any] = None) -> Dict[str, Any]:
     """Score how usable an uploaded photo is for the five skin models.
 
     Args:
@@ -508,6 +617,9 @@ def assess(image_rgb: np.ndarray,
             face_detected gate whenever it is not None; box geometry is used only as a
             fallback. This is what stops `image_quality.checks[0].pass` from contradicting
             the response's own `face_detected` field.
+        landmarks: optional YuNet 5-point landmarks (5x2, original pixels). When present the
+            frontality check measures eye-line roll and estimates head turn from them instead
+            of guessing from the box shape; `pose` in the result says which was used.
 
     Returns:
         The `image_quality` object of the /analyze contract - `usable`, overall `score`,
@@ -532,6 +644,7 @@ def assess(image_rgb: np.ndarray,
 
         box = _sanitize_box(face_box, w, h)
         crop_rgb, on_face = _crop(img, box)
+        pose = landmark_pose(landmarks) if box is not None else None
 
         # One grayscale conversion, resolution-normalised BOTH ways, shared by sharpness and
         # exposure. Down-only normalisation scored small crops on a different (easier) scale
@@ -556,7 +669,7 @@ def assess(image_rgb: np.ndarray,
             _check_face_size(box),
             _check_sharpness(gray, on_face, native_long),
             _check_exposure(crop_rgb, gray, on_face),
-            _check_frontality(box),
+            _check_frontality_landmarks(pose) if pose is not None else _check_frontality(box),
             _check_framing(box, w, h),
         ]
 
@@ -577,11 +690,105 @@ def assess(image_rgb: np.ndarray,
         failed.sort(key=lambda t: (t[0], t[1]))
         warnings = [_warning_for(c) for _, _, c in failed]
 
-        return {
+        out = {
             "usable": usable,
             "score": _r(_clamp01(overall)),
             "checks": checks,
             "warnings": warnings,
         }
+        # Extras beyond the six-check contract. Both are additive keys; neither changes `usable`.
+        out["pose"] = ({**pose, "method": "landmarks: roll measured, yaw estimated"}
+                       if pose is not None else {"method": "detector box shape (no landmarks)"})
+        cast = color_cast(crop_rgb if on_face else None)
+        if cast is not None:
+            out["color_cast"] = cast
+            if cast["tinted"]:
+                out["advisories"] = [cast["hint"]]
+        return out
     except Exception as e:  # a quality checker must never 500 the endpoint it protects
         return _degraded(f"{type(e).__name__}: {e}")
+
+
+# ----------------------------------------------------------------------------
+# Live capture guidance (camera preview)
+# ----------------------------------------------------------------------------
+# The full `assess()` is meant for the photo that gets analysed. A camera preview needs
+# something else: one short instruction, a few times a second, on a SMALL frame (the browser
+# sends ~480 px so the round trip stays cheap). Pixel-detail checks (sharpness) are
+# meaningless on a downscaled frame, so guidance only uses what survives downscaling:
+# position, size, pose, brightness, colour. The shutter photo still goes through `assess()`.
+GUIDE_CENTER_TOL = 0.12      # face centre may sit this far (fraction of frame) from the middle
+GUIDE_FILL = (0.10, 0.40)    # face-box area share of the frame, same scale as FRAMING_PASS
+GUIDE_DARK, GUIDE_BRIGHT = EXPOSURE_PASS
+
+
+def guidance(image_rgb: np.ndarray,
+             face_box: Optional[Sequence[float]],
+             landmarks: Optional[Any] = None,
+             source_long_side: Optional[int] = None) -> Dict[str, Any]:
+    """One instruction for the live preview, most important first. Never raises.
+
+    `source_long_side` is the long side of the camera frame BEFORE the browser downscaled it,
+    so the face-resolution estimate refers to the photo the shutter will actually take."""
+    try:
+        img = np.asarray(image_rgb)
+        if img.ndim != 3 or img.shape[2] < 3 or min(img.shape[:2]) < 16:
+            return {"ready": False, "hint": "Waiting for the camera...", "hints": [], "measures": {}}
+        img = img[:, :, :3]
+        if img.dtype != np.uint8:
+            img = np.clip(img, 0, 255).astype(np.uint8)
+        h, w = img.shape[:2]
+        box = _sanitize_box(face_box, w, h)
+        hints: List[Tuple[str, str]] = []          # (id, words)
+        measures: Dict[str, Any] = {}
+        if box is None:
+            gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+            mean = float(gray.mean())
+            measures["brightness"] = int(round(mean))
+            if mean < GUIDE_DARK * 0.7:
+                hints.append(("light", "Too dark to find a face - face a window or turn on a light"))
+            hints.append(("face", "Bring your face into the oval"))
+            return {"ready": False, "hint": hints[0][1], "hints": [t for _, t in hints],
+                    "ids": [i for i, _ in hints], "measures": measures}
+
+        bx, by, bw, bh = box
+        cx, cy = (bx + bw / 2.0) / w, (by + bh / 2.0) / h
+        fill = (bw * bh) / float(w * h)
+        scale = (float(source_long_side) / max(w, h)) if source_long_side else 1.0
+        face_px = min(bw, bh) * scale
+        crop = img[int(by):int(by + bh), int(bx):int(bx + bw)]
+        gray = cv2.cvtColor(np.ascontiguousarray(crop), cv2.COLOR_RGB2GRAY) if crop.size else None
+        mean = float(gray.mean()) if gray is not None else 0.0
+        measures.update({"center": [_r(cx), _r(cy)], "fill": _r(fill, 3),
+                         "face_px_estimate": int(round(face_px)), "brightness": int(round(mean))})
+
+        if fill < GUIDE_FILL[0] or (source_long_side and face_px < FACE_PX_PASS):
+            hints.append(("closer", "Move a little closer"))
+        elif fill > GUIDE_FILL[1]:
+            hints.append(("back", "Move back a little - keep your forehead and chin in view"))
+        if abs(cx - 0.5) > GUIDE_CENTER_TOL or abs(cy - 0.5) > GUIDE_CENTER_TOL * 1.3:
+            hints.append(("center", "Centre your face in the oval"))
+        if mean < GUIDE_DARK:
+            hints.append(("dark", "More light please - face a window or a lamp"))
+        elif mean > GUIDE_BRIGHT:
+            hints.append(("bright", "Too bright - step out of direct light"))
+        pose = landmark_pose(landmarks)
+        if pose is not None:
+            measures["pose"] = pose
+            if abs(pose["roll_deg"]) > ROLL_DEG_PASS:
+                hints.append(("level", "Keep your head level"))
+            if abs(pose["yaw_deg"]) > YAW_DEG_PASS:
+                hints.append(("turn", "Look straight into the camera"))
+        cast = color_cast(crop if crop.size else None)
+        if cast is not None:
+            measures["color_cast"] = {k: cast[k] for k in ("distance", "tinted", "tint")}
+            if cast["tinted"]:
+                hints.append(("tint", "The light is tinted - daylight works best"))
+        ready = not any(i != "tint" for i, _ in hints)
+        return {"ready": ready,
+                "hint": hints[0][1] if hints else "Looks good - hold still and take the photo",
+                "hints": [t for _, t in hints], "ids": [i for i, _ in hints],
+                "measures": measures}
+    except Exception as e:  # guidance must never break the preview
+        return {"ready": False, "hint": "Hold on...", "hints": [], "measures": {},
+                "error": f"{type(e).__name__}"}

@@ -128,6 +128,59 @@ The complete record for a subject, oldest first, with `count` and `retention_day
 no images and no other tables, so this is the whole answer to "what do you have on me". Use
 it for a "Download my data" action if you want one.
 
+### `GET /v2/subjects/{subject_id}/progress`
+
+Trends for one subject, built from the stored scores (never images). Only scans whose photo
+passed the quality gate count; the rest stay on the `timeline` with `usable: false`.
+
+```json
+{ "usable_scans": 4, "excluded_scans": 1,
+  "metrics": { "acne": { "first": 45.0, "previous": 25.0, "latest": 20.0, "noise_band": 8.0,
+                         "change_since_first":    {"delta": -25.0, "verdict": "better"},
+                         "change_since_previous": {"delta": -5.0,  "verdict": "within_noise"},
+                         "diary": {"stress": {"with_tag_mean": 40.0, "with_tag_n": 1,
+                                              "without_tag_mean": 21.0, "without_tag_n": 2}} },
+               "wrinkle": {...}, "age": {...} },
+  "timeline": [ {"scan_id": "...", "created_at": 1734600000.0, "usable": true,
+                 "tags": ["stress"], "values": {"acne": 40.0, "wrinkle": 38.1, "age": 31}} ],
+  "noise_source": "placeholder (repeatability not yet measured - run eval/repeatability.py)" }
+```
+
+Show `verdict`, not the raw delta: a change smaller than `noise_band` is `within_noise`, i.e.
+not distinguishable from re-taking the photo. Age is reported as `higher` / `lower`, never
+better / worse. The `diary` block is counts, not causes.
+
+**Diary tags.** `POST /v2/scans` takes an optional `tags` field (comma-separated) from a fixed
+list: `poor_sleep, stress, new_product, period, travel, diet_change, sun_exposure, exercise`.
+Unknown tags are dropped; there is no free-text field on purpose. Tags are stored only when a
+`subject_id` is sent.
+
+### `POST /v2/precheck` (live capture guidance)
+
+For the camera preview. Multipart `file` = a **downscaled** preview frame (≤ 1280 px; ~480 px
+is plenty) and `source_long_side` = the camera's real long side, so face-size advice refers to
+the photo the shutter will take. Runs face detection and the geometric and lighting checks only
+(no skin model, no queue) and stores nothing. It has its own rate limit
+(`PRECHECK_RATE_PER_MINUTE`, default 150/min), so polling it does not eat the scan budget.
+
+```json
+{ "ready": false, "hint": "Move a little closer", "hints": ["Move a little closer", "Keep your head level"],
+  "ids": ["closer", "level"],
+  "measures": {"center": [0.48, 0.44], "fill": 0.06, "face_px_estimate": 210, "brightness": 132,
+               "pose": {"roll_deg": 14.2, "yaw_deg": -3.0}, "color_cast": {"tinted": false}} }
+```
+
+Show `hint` (one instruction at a time) and enable or highlight the shutter when `ready` is
+true. Call it about 1-2 times a second, one request in flight at a time.
+
+### `POST /v2/ingredients/check`
+
+JSON body `{"ingredients": "<INCI list>", "routine": "<optional: what they already use>",
+"scan_id": "<optional>"}`. Returns `flags` (`caution` / `info`), `good`, the ingredient classes
+it recognised, and whether the scan was used. With a `scan_id` still held (30 min), cautions
+are tailored to that scan's skin type and breakout score. A keyword match against common
+cautions, not a safety or allergen assessment.
+
 ### `GET /v2/metrics`
 
 What each metric is, what it was trained on, and — deliberately — what the API does **not**
@@ -258,13 +311,96 @@ error and the UI should be too. `uncertainty` changes with the predicted age (�
 This is **geometry, not oiliness** — read the `measures` string. For "is my skin oily", use
 `skin_type`. If you have nothing to draw with it, it is fine to not display it.
 
+### `recommendations`
+
+A routine and ingredient suggestions derived from the envelope (rules in
+`serve/recommend.py`, version in `rules_version`):
+
+```json
+{ "status": "ok",
+  "routine": { "am": [{"id": "gentle_cleanser", "name": "Gentle, fragrance-free cleanser"},
+                      {"id": "spf", "name": "Broad-spectrum sunscreen SPF 30+", "when": "last step every morning"}],
+               "pm": [{"id": "adapalene", "name": "Adapalene (0.1%) or another retinoid", "when": "nights 1, 3, 5"},
+                      {"id": "salicylic_acid", "name": "Salicylic acid (BHA, 0.5-2%)", "when": "nights 2, 4 - never the same night as the retinoid"}] },
+  "ingredients": [{"id": "salicylic_acid", "evidence": "moderate", "role": "...",
+                   "because": "breakout score 42/100 (moderate)", "from_metric": "acne"}],
+  "not_used": [{"metric": "wrinkle", "reason": "coverage sat on a severity-band edge ..."}],
+  "refer": null, "products": [], "product_source": null, "disclaimer": "..." }
+```
+
+- `status: "retake"` when the photo failed the quality gate: nothing is suggested from it.
+- A metric with `low_confidence` is never used; it is listed in `not_used` instead.
+- `refer` is set for a severe breakout score: show it prominently.
+- No brands. `products` stays empty unless the server has a catalogue
+  (`PRODUCT_CATALOG_PATH`, format in `deploy/product_catalog.example.json`), matched by
+  ingredient only.
+
+The bundled test page gets the same object as `recommendations` beside `result` when it polls
+with `format=raw`.
+
+### Confidence fields
+
+- `skin_type` and `acne` carry `margin` (top-1 minus top-2 probability) and `calibration`
+  (`calibrated`, `temperature`, `basis`). Until a temperature has been fitted with
+  `eval/calibrate.py`, `calibrated` is false and the probabilities are the raw softmax.
+- `wrinkle.low_confidence` now means the coverage sits within ~20% of a severity-band edge,
+  so the band could flip on a re-take (`band_margin` gives the numbers). It used to be always
+  false.
+- `image_quality.pose` says how head pose was judged (landmarks: roll measured, yaw
+  estimated), and `image_quality.color_cast` / `advisories` flag tinted light. Neither changes
+  `usable`; the six `checks` are unchanged.
+
 ### `models`
 
 Per-model card: `name`, `architecture`, `validation`, `label_provenance`, `limits` (and
 `fairness` on `age`). For an About/Info screen. `missing_models` lists any that failed to
 load — normally empty.
 
+### `overlays` — the face map
+
+Where the two segmentation models found their regions, ready to draw on the user's photo.
+Breakouts and skin type are whole-face grades with no location, so they have no layer.
+
+```json
+"overlays": {
+  "image_size": [1080, 1440],
+  "layers": [
+    { "id": "wrinkle",   "label": "Lines",        "source": "wrinkle",
+      "bbox": [212, 160, 868, 1210], "size": [438, 700],
+      "png": "data:image/png;base64,...", "percent": 0.41, "percent_of": "crop", "default_on": true },
+    { "id": "t_zone",    "label": "T-zone",       "source": "oily_seg", "...": "...", "default_on": true },
+    { "id": "face_rest", "label": "Rest of face", "source": "oily_seg", "...": "...", "default_on": false }
+  ],
+  "skipped": {},
+  "no_map": ["skin_type", "acne"]
+}
+```
+
+How to draw it (the bundled test page does exactly this):
+
+1. Show the photo you uploaded. `image_size` is its `[width, height]` **after** EXIF rotation,
+   which the server now applies, so it matches what a browser or phone shows.
+2. For each layer, decode `png`: white pixels whose **alpha channel is the mask**. Tint it
+   (canvas: draw it, then `globalCompositeOperation = "source-in"` and fill your colour).
+3. Draw it scaled into `bbox` = `[x1, y1, x2, y2]` in `image_size` pixels, at partial
+   opacity. `size` is the PNG's own size (at most 768 px on its long side).
+
+`percent` is the layer's own number: line coverage of the face crop, or the region's share of
+facial skin. The T-zone layer is anatomy, not oil (see `t_zone` above). A layer whose model
+was served a rotating crop cannot be placed on the photo; it is left out and named in
+`skipped`. Overlays are part of the scan result only: they are never written to subject
+history or exports. They add about 10-40 KB to a result.
+
 ---
+
+## Skin tone and beta checks
+
+Rule-based, no model. The raw result has `skin_tone` (`ita_degrees`, `category`,
+`range_degrees`, `reliability`) and `beta` with `under_eye_darkness`, `dark_spots`, `redness`,
+`pores`; each is either `status: "ok"` with its value, or `status: "abstained"` with a `reason`.
+The v2 envelope adds a `skin_tone` metric (type `scalar`) and one metric of type `beta` per check
+that ran, all with `validated: false`, plus `abstained`. Show beta values with a beta label and
+never as a grade. Details and how reliable each one is: `docs/NEW-CONCERNS.md`.
 
 ## Photo guidance to build into the capture screen
 
@@ -273,7 +409,8 @@ The quality checks fail for predictable reasons. Prevent them before upload:
 - **Face fills the frame.** Below ~400 px across, fine detail can't be measured and the
   sharpness check will fail *even on a perfectly focused photo* — the hint will say "move
   closer", believe it.
-- **Face the camera straight on.** Frontality is estimated from the face box.
+- **Face the camera straight on.** With YuNet landmarks, head tilt is measured from the eye
+  line and head turn is estimated from the nose position. `POST /v2/precheck` gives this live.
 - **Even light, no window behind them.** Exposure clipping erases the texture the wrinkle
   model reads.
 - **Hold still, tap to focus.** Only matters once the face is big enough.

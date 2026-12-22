@@ -109,16 +109,20 @@ _limiter = SlidingWindow(config.RATE_LIMIT_PER_MINUTE)
 class UploadGateMiddleware:
     """Bound body bytes and concurrent uploads before multipart parsing starts."""
 
-    def __init__(self, app, max_bytes=13 * 1024 * 1024, max_active=2, timeout=30):
+    def __init__(self, app, max_bytes=13 * 1024 * 1024, max_active=2, timeout=30,
+                 paths=("/analyze", "/v2/scans"), accounts=True, json_body=False):
         self.app = app
         self.max_bytes = max_bytes
         self.max_active = max_active
         self.timeout = timeout
+        self.paths = paths
+        self.accounts = accounts
+        self.json_body = json_body
         self.active = 0
 
     async def __call__(self, scope, receive, send):
-        is_account = scope.get('path', '').startswith('/account/')
-        if scope["type"] != "http" or scope["method"] != "POST" or (scope["path"] not in ("/analyze", "/v2/scans") and not is_account):
+        is_account = self.accounts and scope.get('path', '').startswith('/account/')
+        if scope["type"] != "http" or scope["method"] != "POST" or (scope["path"] not in self.paths and not is_account):
             return await self.app(scope, receive, send)
         byte_limit = 16384 if is_account else self.max_bytes
 
@@ -136,10 +140,10 @@ class UploadGateMiddleware:
         if length < 0:
             return await reject(400, "Invalid Content-Length.")
         if length > byte_limit:
-            return await reject(413, 'Account request exceeds 16 KiB.' if is_account else "Upload request exceeds 13 MiB.")
-        if is_account and length and not headers.get(b'content-type', b'').lower().startswith(b'application/json'):
-            return await reject(415, 'Use JSON for account requests.')
-        if not is_account and not headers.get(b"content-type", b"").lower().startswith(b"multipart/form-data"):
+            return await reject(413, 'Account request exceeds 16 KiB.' if is_account else f"Upload request exceeds {self.max_bytes // 1024} KiB.")
+        if (is_account or self.json_body) and length and not headers.get(b'content-type', b'').lower().startswith(b'application/json'):
+            return await reject(415, 'Use JSON for this request.')
+        if not is_account and not self.json_body and not headers.get(b"content-type", b"").lower().startswith(b"multipart/form-data"):
             return await reject(415, "Use multipart/form-data with a JPEG or PNG file.")
         if self.active >= self.max_active:
             return await reject(503, "Upload capacity reached. Try again shortly.")
@@ -167,7 +171,7 @@ class UploadGateMiddleware:
             except asyncio.TimeoutError:
                 return await reject(408, "Upload timed out.")
             if total > byte_limit:
-                return await reject(413, 'Account request exceeds 16 KiB.' if is_account else "Upload request exceeds 13 MiB.")
+                return await reject(413, 'Account request exceeds 16 KiB.' if is_account else f"Upload request exceeds {self.max_bytes // 1024} KiB.")
             if not complete:
                 return
             body = b"".join(chunks)
@@ -193,6 +197,22 @@ def rate_limit(request: Request) -> None:
         raise HTTPException(
             status_code=429,
             detail=f"Too many requests - limit is {config.RATE_LIMIT_PER_MINUTE}/min per client.",
+            headers={"Retry-After": str(int(wait) + 1)},
+        )
+
+
+# The live camera guide polls ~1-2 times a second while the preview is open. It is cheap (face
+# detection only, no model, no queue), so it gets its own, much larger budget instead of eating
+# the scan limit - otherwise a minute of framing would lock a person out of the scan itself.
+_precheck_limiter = SlidingWindow(config.PRECHECK_RATE_PER_MINUTE)
+
+
+def precheck_rate_limit(request: Request) -> None:
+    wait = _precheck_limiter.check(client_id(request))
+    if wait is not None:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many preview frames - limit is {config.PRECHECK_RATE_PER_MINUTE}/min.",
             headers={"Retry-After": str(int(wait) + 1)},
         )
 

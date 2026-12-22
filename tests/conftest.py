@@ -23,6 +23,10 @@ import pytest
 from PIL import Image
 
 
+# a real 2x2 RGBA PNG, so a client test could decode it
+FAKE_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVQIHWP8DwQMQMD4HwgYgAAAV9UH+14vURUAAAAASUVORK5CYII="
+
+
 class FakeAnalyzer:
     """Mirrors the SkinAnalyzer surface serve/api.py touches, and the raw output shape
     serve/schema.normalise consumes (captured from the real thing)."""
@@ -38,6 +42,17 @@ class FakeAnalyzer:
 
     def __init__(self, checkpoint_dir: str = "checkpoints"):
         pass
+
+    def detect_face(self, image_rgb: np.ndarray, record_status: bool = False):
+        """A centred face filling ~25% of the frame, with level eyes and a centred nose."""
+        h, w = image_rgb.shape[:2]
+        bw, bh = w * 0.4, h * 0.6
+        bx, by = (w - bw) / 2, (h - bh) / 2
+        cx = w / 2
+        lm = np.array([[cx - bw * 0.2, by + bh * 0.4], [cx + bw * 0.2, by + bh * 0.4],
+                       [cx, by + bh * 0.55], [cx - bw * 0.15, by + bh * 0.75],
+                       [cx + bw * 0.15, by + bh * 0.75]], dtype=np.float32)
+        return (bx, by, bw, bh), lm
 
     def analyze(self, image_rgb: np.ndarray) -> Dict:
         FakeAnalyzer.calls += 1
@@ -64,6 +79,20 @@ class FakeAnalyzer:
                              "class_areas": {"background": 0.6, "t_zone": 0.12,
                                              "general_oily": 0.28},
                              "measures": "fake", "for_skin_type_see": "skin_type"},
+            "skin_tone": {"status": "ok", "ita_degrees": 30.2, "category": "intermediate",
+                          "range_degrees": [27.0, 33.1], "reliability": "ok",
+                          "reliability_reasons": [], "scale": "fake", "note": "fake"},
+            "beta": {"under_eye_darkness": {"status": "ok", "darker_by_L": 3.1,
+                                            "display": "a little darker than your cheeks",
+                                            "measures": "fake", "limits": "fake",
+                                            "validated": False},
+                     "pores": {"status": "abstained", "reason": "face too small",
+                               "validated": False}},
+            "overlays": {"image_size": [w, h], "skipped": {}, "no_map": ["skin_type", "acne"],
+                         "layers": [{"id": "wrinkle", "label": "Lines", "source": "wrinkle",
+                                     "bbox": [0, 0, w, h], "size": [2, 2], "png": FAKE_PNG,
+                                     "percent": 0.45, "percent_of": "crop",
+                                     "default_on": True}]},
             "_loaded": list(self.loaded), "_missing": [], "_size": [h, w],
         }
 

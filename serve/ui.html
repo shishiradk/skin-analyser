@@ -208,6 +208,24 @@ header{display:flex;align-items:center;gap:11px;margin-bottom:6px}
 .leg .k{flex:1;color:var(--text-2)}
 .leg .n{font-family:var(--mono);font-size:12px;color:var(--text-3)}
 
+/* ---------- face map overlay ---------- */
+.fm-stage{position:relative;border-radius:11px;overflow:hidden;background:#0b0d11;
+  touch-action:manipulation;-webkit-user-select:none;user-select:none}
+.fm-stage canvas{display:block;width:100%;height:auto}
+.fm-toggles{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.fm-tog{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 13px;border-radius:99px;
+  border:1px solid var(--border-strong);background:var(--surface);color:var(--text-2);font:inherit;
+  font-size:13.5px;font-weight:600;cursor:pointer;-webkit-tap-highlight-color:transparent;
+  transition:background .15s,color .15s,border-color .15s}
+.fm-tog .sw{width:12px;height:12px;border-radius:4px;flex:0 0 auto;opacity:.35}
+.fm-tog .n{font-family:var(--mono);font-size:11.5px;font-weight:500;color:var(--text-3)}
+.fm-tog[aria-pressed="true"]{background:var(--surface-3);color:var(--text);border-color:var(--text-3)}
+.fm-tog[aria-pressed="true"] .sw{opacity:1}
+.fm-ctl{display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap}
+.fm-ctl label{display:flex;align-items:center;gap:10px;flex:1 1 200px;font-size:12.5px;color:var(--text-2)}
+.fm-ctl input[type=range]{flex:1;min-height:44px;accent-color:var(--accent)}
+.fm-ctl .btn{width:auto;flex:0 0 auto;padding:0 16px;touch-action:none}
+
 footer{margin-top:26px;padding-top:16px;border-top:1px solid var(--border);
   font-size:11.5px;line-height:1.55;color:var(--text-3)}
 footer b{color:var(--text-2)}
@@ -337,6 +355,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
         <button class="link" id="clear">Choose a different image</button>
       </div>
     </div>
+    <div id="track-box"></div>
     <label class="consent"><input type="checkbox" id="consent"> <span>I agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>
     <button class="btn" id="go">Explore my skin</button>
   </section>
@@ -378,6 +397,8 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
     <h2 style="margin:22px 0 9px">Analysis</h2>
     <div class="stack" id="models"></div>
 
+    <div id="extras"></div>
+
     <div class="meta-row">
       <span id="latency">â€”</span>
       <span id="loadinfo">â€”</span>
@@ -394,7 +415,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
 
   <aside class="scan-support"><p>Need a little guidance? <a href="/how-it-works" target="_blank" rel="noopener">Prepare your photo</a> · <a href="/faq" target="_blank" rel="noopener">Read the FAQ</a> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a></p></aside>
 
-  <footer class="scan-disclaimer"><b>For awareness, not diagnosis.</b> Research estimates can vary with lighting, camera quality, skin tone and training-data coverage. Nothing here replaces a qualified professional. Upload handling may use temporary files; the application does not keep a permanent photo library.</footer>
+  <footer class="scan-disclaimer"><b>For awareness, not diagnosis.</b> Research estimates can vary with lighting, camera quality, skin tone and training-data coverage. Nothing here replaces a qualified professional, and routine suggestions are general skincare information, not treatment. Upload handling may use temporary files; the application does not keep a permanent photo library.</footer>
 </main>
 <footer class="product-footer"><div><a class="footer-brand" href="/">skin analyser</a><p>Facial skin analysis</p></div><nav aria-label="Footer navigation"><a href="/scan">Scan</a><a href="/how-it-works">How it works</a><a href="/faq">FAQ</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/app">App <span class="footer-app-status">Coming soon</span></a></nav><p class="footer-note">Research-based cosmetic estimates. Not a medical device, diagnosis or treatment recommendation.</p></footer>
 
@@ -407,6 +428,11 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
   var TIMEOUT_MS = 300000, COLD_AFTER_MS = 15000;
 
   var state = { file: null, url: null, stream: null, facing: "user", busy: false, tab: "upload", ctl: null };
+  /* Hooks for serve/ui_features.js (live guide, routine, progress, report). Kept as events so
+     this file only announces what happened and the features live in their own file. */
+  function emit(name, detail) {
+    try { document.dispatchEvent(new CustomEvent("skin:" + name, { detail: detail })); } catch (e) {}
+  }
 
   /* ---------------- helpers ---------------- */
   function pct(x, d) { return (Number(x) * 100).toFixed(d === undefined ? 1 : d) + "%"; }
@@ -514,6 +540,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
     show($("staged"), false); show($("results"), false);
     show($("errbox"), false); show($("progress"), false);
     show($("input-section"), true);
+    emit("reset", {});
     setTab("upload");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -532,6 +559,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
     try { video.srcObject = null; } catch (e) {}
     try { video.removeAttribute("src"); } catch (e) {}
     $("shoot").disabled = true;
+    emit("camera-stop", {});
   }
 
   function startCamera() {
@@ -559,6 +587,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
         $("capture-message").textContent = "Live checks could not load. Please use Upload.";
         $("shoot").disabled = true;
       });
+      emit("camera-start", { video: video, facing: state.facing });
     }).catch(function (err) {
       var name = err && err.name ? err.name : "Error";
       camMsg.textContent = name === "NotAllowedError"
@@ -692,6 +721,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
 
     var fd = new FormData();
     fd.append("file", state.file, state.file.name || "image.jpg");
+    emit("submit", { form: fd });               /* features may add subject_id / tags */
 
     var ctl = ("AbortController" in window) ? new AbortController() : null;
     state.ctl = ctl;
@@ -715,7 +745,11 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
           if (myGen !== gen || killed) return null;
           if (!p.ok) { httpFail(p, "Polling failed:"); return null; }
           if (!p.data) { fail("Unreadable response", "The poll reply is not JSON."); return null; }
-          if (p.data.status === "ready") { window.dispatchEvent(new CustomEvent('skin:scan-ready',{detail:{scan_id:id}})); return p.data.result; }
+          if (p.data.status === "ready") {
+            state.lastScan = { scan_id: id, recommendations: p.data.recommendations || null };
+            window.dispatchEvent(new CustomEvent('skin:scan-ready',{detail:{scan_id:id}}));
+            return p.data.result;
+          }
           if (p.data.status === "failed") { fail("Analysis failed", p.data.error || "The server could not analyse this image."); return null; }
           showQueue(p.data.queue);
           return sleep(1000).then(poll);
@@ -728,6 +762,8 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
       /* render() gets its own guard: a display bug must never be reported as an outage */
       try {
         render(data, ms);
+        emit("result", { raw: data, scan_id: state.lastScan && state.lastScan.scan_id,
+                         recommendations: state.lastScan && state.lastScan.recommendations });
       } catch (e) {
         show($("results"), false);
         fail("Could not display the result",
@@ -837,11 +873,15 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
 
     /* model cards */
     var cards = [];
+    var fm = faceMapCard(d.overlays);
+    if (fm) cards.push(fm);
     if (d.skin_type) cards.push(cardSkin(d.skin_type));
     if (d.acne) cards.push(cardAcne(d.acne));
     if (d.age) cards.push(cardAge(d.age));
     if (d.wrinkle) cards.push(cardWrinkle(d.wrinkle));
     if (d.oily_regions) cards.push(cardRegions(d.oily_regions));
+    if (d.skin_tone) cards.push(cardTone(d.skin_tone));
+    if (d.beta && typeof d.beta === "object") cards.push(cardBeta(d.beta, d.not_measured));
     if (missing.length) {
       cards.push('<div class="mcard"><div class="mhead"><h3>Not loaded</h3></div>' +
         '<p class="tiny muted">These models were not present in this deployment and produced no output: <span class="mono">' +
@@ -849,6 +889,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
     }
     if (!cards.length) cards.push('<div class="mcard"><p class="tiny muted">No model outputs in the response.</p></div>');
     $("models").innerHTML = cards.join("");
+    if (fm) drawFaceMap(d.overlays);
 
     $("latency").textContent = Math.round(ms) + " ms round trip";
     var total = loaded.length + missing.length;
@@ -992,6 +1033,53 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
       'arbitrary cut points on a continuous measurement.</p></div>';
   }
 
+  /* ---------- rule-based: skin tone + beta checks (serve/concerns.py) ---------- */
+  function cardTone(t) {
+    if (!t || typeof t !== "object") return "";
+    if (t.status !== "ok") {
+      return '<div class="mcard">' + head("Skin tone", false) +
+        '<p class="tiny muted">Not measured on this photo: ' + esc(t.reason || "unknown reason") + '.</p></div>';
+    }
+    var low = t.reliability === "low";
+    var r = Array.isArray(t.range_degrees) ? t.range_degrees : null;
+    var reasons = Array.isArray(t.reliability_reasons) ? t.reliability_reasons : [];
+    return '<div class="mcard">' + head("Skin tone", low) +
+      '<div class="kv"><span class="k">Tone in this photo</span><span class="v">' + esc(t.category || "—") + '</span></div>' +
+      '<div class="kv"><span class="k">ITA angle</span><span class="v">' + num(t.ita_degrees, 0) + '°' +
+      (r ? ' <span class="muted">(regions ' + num(r[0], 0) + '° to ' + num(r[1], 0) + '°)</span>' : '') + '</span></div>' +
+      (low ? '<p class="note flag">Less reliable on this photo because ' + esc(reasons.join("; ")) + '.</p>' : '') +
+      '<p class="note">' + esc(t.note || "") + ' No model: this is standard colour maths (ITA) on your cheek and chin skin.</p></div>';
+  }
+
+  var BETA_NAMES = { under_eye_darkness: "Under-eye darkness", dark_spots: "Spots", redness: "Redness", pores: "Pores" };
+  function betaValue(k, b) {
+    if (k === "under_eye_darkness") return b.darker_by_L >= 0
+      ? num(b.darker_by_L, 1) + " L* darker than the cheeks"
+      : num(-b.darker_by_L, 1) + " L* lighter than the cheeks";
+    if (k === "dark_spots") return b.count + (b.count === 1 ? " spot" : " spots");
+    if (k === "redness") return num(b.redder_area_percent, 1) + "% of skin redder than average";
+    if (k === "pores") return num(b.visible_per_cm2, 0) + " visible per cm²";
+    return "";
+  }
+  function cardBeta(beta, notMeasured) {
+    var rows = Object.keys(BETA_NAMES).filter(function (k) { return beta[k]; }).map(function (k) {
+      var b = beta[k];
+      if (b.status !== "ok") {
+        return '<li><div class="chk-top"><span class="lbl">' + BETA_NAMES[k] + '</span><span class="val">not measured</span></div>' +
+          '<p class="hint"><span></span>' + esc(b.reason || "") + '</p></li>';
+      }
+      var rr = (b.reliability === "low" && Array.isArray(b.reliability_reasons) && b.reliability_reasons.length)
+        ? '<p class="hint"><span></span>Less reliable here: ' + esc(b.reliability_reasons.join("; ")) + '.</p>' : '';
+      return '<li><div class="chk-top"><span class="lbl">' + BETA_NAMES[k] + '</span><span class="val">' + esc(b.display || "") + '</span></div>' +
+        '<p class="tiny muted" style="margin-top:3px">' + esc(betaValue(k, b)) + '. ' + esc(b.limits || "") + '</p>' + rr + '</li>';
+    }).join("");
+    var nm = (notMeasured && notMeasured.puffiness) ? '<p class="tiny muted" style="margin-top:8px"><b>Puffiness</b> is not measured: ' + esc(notMeasured.puffiness) + '</p>' : '';
+    return '<div class="mcard" id="beta-card"><div class="mhead"><h3>Beta checks</h3><span class="chip">beta · not validated</span></div>' +
+      '<p class="tiny muted" style="margin:-4px 0 10px">Simple measurements of this photo, with no trained model and no ' +
+      'check yet against graded photos. Use them to compare your own scans taken with the same phone and light, ' +
+      'not to compare with other people.</p><ul class="checks">' + rows + '</ul>' + nm + '</div>';
+  }
+
   function cardRegions(m) {
     var a = m.class_areas || {};
     var LABELS = { background: "Background / non-skin", t_zone: "T-zone (forehead + nose)", general_oily: "Other facial skin" };
@@ -1016,7 +1104,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
         : "";
     }
     var rows = numRow("T-zone share of all facial skin", m.t_zone_percent_of_face, "%") +
-               numRow("Facial skin share of the crop", m.face_area_percent_of_frame, "%");
+               numRow("Facial skin share of the crop", (m.face_area_percent_of_crop != null ? m.face_area_percent_of_crop : m.face_area_percent_of_frame), "%");
     var says = (typeof m.measures === "string" && m.measures) ? m.measures
              : (typeof m.note === "string" && m.note) ? m.note : "";
 
@@ -1036,8 +1124,172 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
   }
 
   setTab("upload");
+
+  /* ---------------- face map (mask overlay) ----------------
+     The two segmenters return their masks as PNGs (mask in the alpha channel) plus the
+     rectangle of the uploaded photo each one covers. We draw the photo, then tint each mask
+     with its own colour and draw it into its rectangle. Nothing is re-uploaded or stored. */
+  var FM_COLORS = { wrinkle: "#ff2d95", t_zone: "#22b8ff", face_rest: "#ffb020",
+                    under_eye: "#9b5cff", dark_spots: "#ff7a00", redness: "#ff3b30", pores: "#00d1b2" };
+  var FM_STRENGTH = { wrinkle: 1.35, t_zone: 0.6, face_rest: 0.5,
+                      under_eye: 0.9, dark_spots: 1.3, redness: 0.8, pores: 1.3 };
+  var fmState = null;
+
+  function fmLayers(ov) {
+    return (ov && typeof ov === "object" && Array.isArray(ov.layers))
+      ? ov.layers.filter(function (l) {
+          return l && typeof l.png === "string" && l.png.indexOf("data:image/png;base64,") === 0 &&
+                 Array.isArray(l.bbox) && l.bbox.length === 4;
+        })
+      : [];
+  }
+
+  function faceMapCard(ov) {
+    var layers = fmLayers(ov);
+    if (!layers.length || !state.url) return "";
+    var tog = layers.map(function (l) {
+      var on = l.default_on !== false;
+      var n = (typeof l.percent === "number" && isFinite(l.percent))
+        ? '<span class="n">' + num(l.percent, l.percent < 10 ? 2 : 1) + '%</span>' : "";
+      return '<button type="button" class="fm-tog" data-layer="' + esc(l.id) + '" aria-pressed="' + on + '">' +
+        '<span class="sw" style="background:' + (FM_COLORS[l.id] || "#9b8cff") + '"></span>' +
+        esc(l.label || pretty(l.id)) + n + '</button>';
+    }).join("");
+    var anyBeta = layers.some(function (l) { return l.beta; });
+    var noMap = (ov && typeof ov.no_map_reason === "string") ? ov.no_map_reason : "";
+    return '<div class="mcard" id="fm-card">' + head("Face map", false) +
+      '<p class="tiny muted" style="margin:-4px 0 10px">Where the models found each region on your photo. ' +
+      'Tap a colour to show or hide it.</p>' +
+      '<div class="fm-stage"><canvas id="fm-canvas" role="img" aria-label="Your photo with the analysis regions drawn on it"></canvas></div>' +
+      '<div class="fm-toggles" id="fm-toggles">' + tog + '</div>' +
+      '<div class="fm-ctl">' +
+        '<label>Opacity <input type="range" id="fm-opacity" min="10" max="100" value="70" aria-label="Overlay opacity"></label>' +
+        '<button type="button" class="btn ghost small" id="fm-compare" aria-label="Hold to see the photo without the map">Hold to compare</button>' +
+      '</div>' +
+      '<p class="tiny muted" id="fm-note" style="margin-top:10px">Line percentages are of the face crop; region percentages are of facial skin.' +
+      (noMap ? ' ' + esc(noMap) : '') +
+      (anyBeta ? ' Layers marked (beta) are simple measurements that have not been checked against graded photos; they start hidden.' : '') +
+      '</p></div>';
+  }
+
+  function loadImg(src) {
+    return new Promise(function (res, rej) {
+      var im = new Image();
+      im.onload = function () { res(im); };
+      im.onerror = function () { rej(new Error("image failed to load")); };
+      im.src = src;
+    });
+  }
+
+  function tint(im, color) {
+    var c = document.createElement("canvas");
+    c.width = im.naturalWidth; c.height = im.naturalHeight;
+    var x = c.getContext("2d");
+    x.drawImage(im, 0, 0);
+    x.globalCompositeOperation = "source-in";
+    x.fillStyle = color;
+    x.fillRect(0, 0, c.width, c.height);
+    return c;
+  }
+
+  function drawFaceMap(ov) {
+    var layers = fmLayers(ov), myGen = gen, url = state.url;
+    var size = Array.isArray(ov.image_size) ? ov.image_size : null;
+    Promise.all([loadImg(url)].concat(layers.map(function (l) { return loadImg(l.png); })))
+      .then(function (ims) {
+        if (myGen !== gen || !$("fm-canvas")) return;
+        var photo = ims[0];
+        var W = size ? Number(size[0]) : photo.naturalWidth, H = size ? Number(size[1]) : photo.naturalHeight;
+        /* The browser shows the photo EXIF-rotated and so does the server. If the two still
+           disagree on shape, drawing would put every mask in the wrong place - say so instead. */
+        var sx = photo.naturalWidth / W, sy = photo.naturalHeight / H;
+        if (!(W > 0 && H > 0) || Math.abs(sx - sy) > 0.02 * Math.max(sx, sy)) {
+          $("fm-note").textContent = "This photo's orientation could not be matched to the analysis, so the map is not drawn.";
+          show($("fm-canvas").parentNode, false); show($("fm-toggles"), false);
+          return;
+        }
+        /* frame the face: the union of the layer rectangles, padded, clipped to the photo */
+        var x1 = W, y1 = H, x2 = 0, y2 = 0;
+        layers.forEach(function (l) {
+          x1 = Math.min(x1, l.bbox[0]); y1 = Math.min(y1, l.bbox[1]);
+          x2 = Math.max(x2, l.bbox[2]); y2 = Math.max(y2, l.bbox[3]);
+        });
+        var pad = 0.06 * Math.max(x2 - x1, y2 - y1);
+        var view = [Math.max(0, x1 - pad), Math.max(0, y1 - pad), Math.min(W, x2 + pad), Math.min(H, y2 + pad)];
+        fmState = {
+          photo: photo, s: sx, view: view,
+          layers: layers.map(function (l, i) {
+            return { id: l.id, bbox: l.bbox, tinted: tint(ims[i + 1], FM_COLORS[l.id] || "#9b8cff"),
+                     on: l.default_on !== false };
+          }),
+          opacity: 0.7, compare: false
+        };
+        wireFaceMap();
+        paintFaceMap();
+      })
+      .catch(function () {
+        if (myGen !== gen || !$("fm-note")) return;
+        $("fm-note").textContent = "The face map could not be drawn in this browser. The numbers below are unaffected.";
+      });
+  }
+
+  function paintFaceMap() {
+    var st = fmState, cv = $("fm-canvas");
+    if (!st || !cv) return;
+    var v = st.view, vw = v[2] - v[0], vh = v[3] - v[1];
+    var cssW = cv.parentNode.clientWidth || 600;
+    var dpr = Math.min(window.devicePixelRatio || 1, 3);
+    var outW = Math.max(1, Math.round(Math.min(cssW * dpr, vw * st.s)));
+    var k = outW / vw;                           /* original-image px -> canvas px */
+    cv.width = outW; cv.height = Math.max(1, Math.round(vh * k));
+    var ctx = cv.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(st.photo, v[0] * st.s, v[1] * st.s, vw * st.s, vh * st.s, 0, 0, cv.width, cv.height);
+    if (st.compare) return;
+    st.layers.forEach(function (l) {
+      if (!l.on) return;
+      ctx.globalAlpha = Math.min(1, st.opacity * (FM_STRENGTH[l.id] || 0.6));
+      ctx.drawImage(l.tinted, (l.bbox[0] - v[0]) * k, (l.bbox[1] - v[1]) * k,
+                    (l.bbox[2] - l.bbox[0]) * k, (l.bbox[3] - l.bbox[1]) * k);
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  function wireFaceMap() {
+    var box = $("fm-toggles");
+    Array.prototype.forEach.call(box.querySelectorAll(".fm-tog"), function (b) {
+      b.addEventListener("click", function () {
+        var id = b.getAttribute("data-layer");
+        fmState.layers.forEach(function (l) { if (l.id === id) l.on = !l.on; });
+        var on = fmState.layers.some(function (l) { return l.id === id && l.on; });
+        b.setAttribute("aria-pressed", String(on));
+        paintFaceMap();
+      });
+    });
+    $("fm-opacity").addEventListener("input", function (e) {
+      fmState.opacity = Number(e.target.value) / 100; paintFaceMap();
+    });
+    var cmp = $("fm-compare");
+    function hold(on) { if (fmState && fmState.compare !== on) { fmState.compare = on; paintFaceMap(); } }
+    cmp.addEventListener("pointerdown", function (e) { e.preventDefault(); hold(true); });
+    ["pointerup", "pointercancel", "pointerleave"].forEach(function (ev) {
+      cmp.addEventListener(ev, function () { hold(false); });
+    });
+    cmp.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    cmp.addEventListener("keydown", function (e) {
+      if (e.key === " " || e.key === "Enter") { e.preventDefault(); hold(true); }
+    });
+    cmp.addEventListener("keyup", function () { hold(false); });
+  }
+
+  var fmResize = null;
+  window.addEventListener("resize", function () {
+    clearTimeout(fmResize);
+    fmResize = setTimeout(paintFaceMap, 120);
+  });
 })();
 </script>
+<script src="/ui/features.js" defer></script>
 <script defer src="/assets/scan-dashboard.js"></script>
 </body>
 </html>

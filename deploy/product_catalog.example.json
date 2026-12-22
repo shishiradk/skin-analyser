@@ -1,0 +1,11 @@
+{
+  "label": "Example catalogue (placeholder products, not real items)",
+  "products": [
+    {"name": "Placeholder gentle cleanser", "ingredients": ["gentle_cleanser"], "placeholder": true},
+    {"name": "Placeholder SPF 50 fluid", "ingredients": ["spf"], "placeholder": true},
+    {"name": "Placeholder 2% BHA liquid", "ingredients": ["salicylic_acid"], "skin_types": ["oily", "normal"], "placeholder": true},
+    {"name": "Placeholder niacinamide serum", "ingredients": ["niacinamide"], "placeholder": true},
+    {"name": "Placeholder ceramide cream", "ingredients": ["moisturizer_rich", "hyaluronic_acid"], "skin_types": ["dry", "normal"], "placeholder": true},
+    {"name": "Placeholder gel moisturiser", "ingredients": ["moisturizer_gel"], "skin_types": ["oily", "normal"], "placeholder": true}
+  ]
+}

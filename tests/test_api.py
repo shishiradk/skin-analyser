@@ -84,7 +84,8 @@ def test_v2_submit_poll_ready_envelope(make_client):
     res = p["result"]
     assert res["schema_version"] == "2.0"
     ids = {m["id"]: m for m in res["metrics"]}
-    assert set(ids) == {"acne", "skin_type", "wrinkle", "age", "t_zone"}
+    assert set(ids) == {"acne", "skin_type", "wrinkle", "age", "t_zone",
+                        "skin_tone", "under_eye_darkness"}   # rule-based: tone + one ok beta check
     assert ids["age"]["type"] == "scalar" and ids["age"]["value"] == 31
     assert ids["acne"]["type"] == "severity" and ids["acne"]["grade_label"] == "moderate"
     assert "disclaimer" in res
@@ -220,3 +221,34 @@ def test_metrics_catalogue_lists_not_measured(make_client):
     c = make_client()
     d = c.get("/v2/metrics").json()
     assert "not_measured" in d and len(d["not_measured"]) >= 5
+
+
+# --------------------------------------------------------------------------- face-map overlay
+def test_overlay_reaches_v1_and_v2_but_never_history(make_client):
+    c = make_client()
+    v1 = c.post("/analyze", files=FILE).json()
+    assert v1["overlays"]["layers"][0]["png"].startswith("data:image/png;base64,")
+    sid = c.post("/v2/scans", files=FILE, data={"subject_id": "map-1"}).json()["scan_id"]
+    v2 = _wait_ready(c, sid)["result"]
+    assert v2["overlays"]["layers"][0]["id"] == "wrinkle"        # the envelope carries it
+    stored = str(c.get("/v2/subjects/map-1/export").json())
+    assert "overlays" not in stored and "base64" not in stored   # masks are never persisted
+
+
+def test_exif_rotation_is_applied_before_analysis(make_client):
+    """A phone portrait arrives as landscape pixels + an EXIF 'rotate 90' tag. The browser
+    shows it upright; the server must analyse it upright too, or the face map lands sideways."""
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    im = Image.fromarray(np.full((40, 120, 3), 90, np.uint8))     # stored 120 wide x 40 tall
+    exif = Image.Exif()
+    exif[0x0112] = 6                                             # Orientation: rotate 90 CW
+    buf = io.BytesIO()
+    im.save(buf, format="JPEG", exif=exif)
+    c = make_client()
+    d = c.post("/analyze", files={"file": ("p.jpg", buf.getvalue(), "image/jpeg")}).json()
+    assert d["_size"] == [120, 40]                               # h, w: upright portrait
+    assert d["overlays"]["image_size"] == [40, 120]

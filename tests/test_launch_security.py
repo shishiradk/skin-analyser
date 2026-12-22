@@ -15,7 +15,7 @@ def test_spoofed_identity_headers_do_not_bypass_limit(make_client):
 def test_subject_data_disabled_for_public_launch(make_client):
     c = make_client({"SUBJECT_HISTORY_ENABLED": "0"})
     assert c.post("/v2/scans", files=FILE, data={"subject_id": "someone"}).status_code == 403
-    for suffix in ("scans", "export"):
+    for suffix in ("scans", "export", "progress"):
         assert c.get("/v2/subjects/someone/" + suffix).status_code == 403
     assert c.delete("/v2/subjects/someone").status_code == 403
     assert c.post("/v2/scans", files=FILE).status_code == 202
@@ -68,3 +68,28 @@ def test_readiness_waits_for_history_persistence(make_client, monkeypatch):
     store.finish_job(jid, {"metrics": []})
     assert observed == ["pending"]
     assert store.get_job(jid)["status"] == "ready"
+
+
+def test_preview_and_ingredient_bodies_are_bounded(make_client):
+    c = make_client()
+    big = {"file": ("a.jpg", b"x" * (2 * 1024 * 1024 + 1), "image/jpeg")}
+    assert c.post("/v2/precheck", files=big).status_code == 413
+    assert c.post("/v2/ingredients/check", json={"ingredients": "x" * 70_000}).status_code == 413
+    assert c.post("/v2/ingredients/check", data={"ingredients": "Aqua"}).status_code == 415
+    assert c.post("/v2/precheck", files=FILE).status_code == 200
+    assert c.post("/v2/ingredients/check", json={"ingredients": "Aqua, Niacinamide"}).status_code == 200
+
+
+def test_ingredient_check_ignores_another_accounts_scan(make_client):
+    from tests.test_dashboard import completed_job, register
+    c = make_client()
+    owner = register(c, "scan_owner")
+    from serve import accounts, store
+    with accounts.connection() as db:
+        owner_id = db.execute("SELECT id FROM accounts").fetchone()[0]
+    jid = completed_job(owner_id)
+    body = {"ingredients": "Aqua, Retinol", "scan_id": jid}
+    assert owner and store.get_job(jid)["account_id"] == owner_id
+    assert c.post("/v2/ingredients/check", json=body).json()["scan_used"] is True
+    c.cookies.clear()
+    assert c.post("/v2/ingredients/check", json=body).json()["scan_used"] is False

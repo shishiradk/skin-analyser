@@ -1,0 +1,37 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Face photo study: photos</title>
+<style>
+body{font:16px/1.55 system-ui,sans-serif;max-width:640px;margin:0 auto;padding:18px;color:#1d2330}
+.box{border:1px solid #d6dbe4;border-radius:12px;padding:14px;margin:14px 0;background:#fafbfd}
+.code{font:600 20px ui-monospace,monospace;background:#fff6d6;padding:10px;border-radius:8px;text-align:center}
+button,label.btn{display:block;text-align:center;font:inherit;font-weight:600;padding:13px 18px;border-radius:10px;border:0;background:#2b6cff;color:#fff;margin-top:10px}
+#msg{font-weight:600}.ok{color:#1a7f37}.bad{color:#b42318}li{margin:4px 0}
+</style></head><body>
+<h1>Your photos</h1>
+<div class="box"><p style="margin-top:0">Your deletion code. Write it down or take a screenshot now:</p><p class="code" id="code"></p></div>
+<div class="box"><b>How to take each photo</b><ol>
+<li>Stand facing a window in daylight. No lamp behind you, no direct sun on your face.</li>
+<li>No makeup. Take off glasses. Push hair off your forehead.</li>
+<li>If you have a grey card or colour chart, hold it flat beside your cheek, fully in the photo.</li>
+<li>Look straight at the camera with a relaxed face, eyes open, not smiling.</li>
+<li>Hold the phone at eye level, close enough that your face fills most of the screen.</li>
+<li>Turn off beauty mode and filters. The back camera is sharper if someone can help you.</li></ol>
+<p style="margin-bottom:0">We need {{N}} photos. Take each one again from scratch (step back, then frame again).</p></div>
+<input type="file" id="f" accept="image/*" capture="user" hidden>
+<label class="btn" for="f">Take or choose a photo</label>
+<p id="msg"></p>
+<script>
+var pid=sessionStorage.getItem("pid"), code=sessionStorage.getItem("code");
+if(!pid){location.href="/";}
+document.getElementById("code").textContent=code||"";
+document.getElementById("f").onchange=function(e){
+  var file=e.target.files[0]; if(!file) return; var m=document.getElementById("msg");
+  m.className=""; m.textContent="Checking the photo...";
+  var fd=new FormData(); fd.append("participant_id",pid); fd.append("file",file);
+  fetch("/api/photo",{method:"POST",body:fd}).then(function(r){return r.json()}).then(function(j){
+    if(j.accepted){ m.className="ok"; m.textContent = j.remaining>0 ? ("Saved. "+j.remaining+" more to go."+(j.advice?" Tip: "+j.advice:"")) : "All done. Thank you! You can close this page."; }
+    else { m.className="bad"; m.textContent = (j.hint||j.detail||"Please try again."); }
+    e.target.value="";
+  }).catch(function(){m.className="bad";m.textContent="Upload failed. Please try again.";});
+};
+</script></body></html>
