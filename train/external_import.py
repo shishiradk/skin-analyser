@@ -4,7 +4,7 @@ code, the draft labeller and the grading page all read it the same way.
 
     python -m train.external_import --source london_set --images /path/to/london_set --out external_data
 
-It refuses any source that data/external_sources.json marks "excluded", and needs
+It refuses any source that train/external_sources.json marks "excluded", and needs
 --prototype-only for one marked "prototype_only" (the rows are then tagged so they can never be
 mixed into a shipped model by accident). Every photo is re-encoded (no EXIF / location), its
 landmarks found with the same YuNet detector as the app, and recorded with source, licence and
@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from train.data import detect_landmarks  # noqa: E402
 
-MANIFEST = ROOT / "data" / "external_sources.json"
+MANIFEST = ROOT / "train" / "external_sources.json"
 MIN_IOD = 120          # px between the eyes; smaller faces show too little under-eye detail
 
 

@@ -94,7 +94,7 @@ purpose: there is no model worth serving until then).
 
 ## Outside photo sets and draft labels (added 2026-12-22)
 
-`data/external_sources.json` lists every outside face set checked, with licence, consent and a
+`train/external_sources.json` lists every outside face set checked, with licence, consent and a
 verdict. As of 2026-12-22 none of the downloadable sets meets both bars (licence allows
 commercial training, and the people pictured agreed to it):
 - free stock and public-domain photos cover copyright only, not the subject's consent or
