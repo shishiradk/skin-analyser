@@ -204,29 +204,9 @@ def _decode(raw: bytes) -> np.ndarray:
         raise HTTPException(400, "Could not read the photo.")
 
 
-def eye_strip(img: np.ndarray, lm: np.ndarray, width: int = 900) -> np.ndarray:
-    """Both eyes and the skin under them, levelled and scaled the same way for every photo, so
-    raters compare like with like."""
-    M, _ = C.align(lm, scale=2.0)
-    canon = cv2.warpAffine(img, M, (1024, 1024), flags=cv2.INTER_AREA, borderValue=(0, 0, 0))
-    u, ey = C.U * 2, C.EYE_Y * 2
-    x1, x2 = int(C.EYE_X[0] * 2 - 0.65 * u), int(C.EYE_X[1] * 2 + 0.65 * u)
-    y1, y2 = int(ey - 0.35 * u), int(ey + 0.85 * u)
-    strip = canon[max(0, y1):y2, max(0, x1):x2]
-    s = width / float(strip.shape[1])
-    return cv2.resize(strip, (width, int(strip.shape[0] * s)), interpolation=cv2.INTER_AREA)
-
-
-def face_crop(img: np.ndarray, lm: np.ndarray, width: int = 900) -> np.ndarray:
-    """Forehead to chin, levelled, at a fixed scale: for grading spots, redness and pores."""
-    M, _ = C.align(lm, scale=2.0)
-    canon = cv2.warpAffine(img, M, (1024, 1024), flags=cv2.INTER_AREA, borderValue=(0, 0, 0))
-    u, ey = C.U * 2, C.EYE_Y * 2
-    x1, x2 = int(512 - 1.25 * u), int(512 + 1.25 * u)
-    y1, y2 = int(ey - 1.05 * u), int(ey + 1.85 * u)
-    crop = canon[max(0, y1):y2, max(0, x1):x2]
-    s = width / float(crop.shape[1])
-    return cv2.resize(crop, (width, int(crop.shape[0] * s)), interpolation=cv2.INTER_AREA)
+# Crops live in serve/concerns.py so the training code (train/) cuts exactly the same regions.
+eye_strip = C.eye_strip
+face_crop = C.face_crop
 
 
 app = FastAPI(title="Skin Analyser - consented photo collection", docs_url=None, redoc_url=None)

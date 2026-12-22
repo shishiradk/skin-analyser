@@ -55,3 +55,4 @@ deploy/.env
 # ---- editor atomic-write leftovers ----
 *.tmp.*
 collect_data/
+external_data/

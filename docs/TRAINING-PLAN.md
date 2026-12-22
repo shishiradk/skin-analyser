@@ -1,7 +1,8 @@
 # Training plan: dark circles, puffiness, spots, redness, pores, for a global audience
 
 Written 2026-12-19. Costs and times are estimates with their assumptions stated; replace the
-example rates with real quotes.
+example rates with real quotes. The commands and first steps are in `docs/TRAINING-RUNBOOK.md`
+(training code: `train/`).
 
 ## Saransh (Nepali ma)
 
