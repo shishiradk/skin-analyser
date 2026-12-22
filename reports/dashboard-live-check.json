@@ -1,0 +1,11 @@
+{
+  "real_inference": "passed",
+  "save": "passed",
+  "restart_persistence": "passed",
+  "export": "passed",
+  "customer_admin_denial": "passed",
+  "account_deletion_and_revocation": "passed",
+  "fixture": "generated editorial portrait",
+  "photos_stored": false,
+  "qa_account": "deleted"
+}

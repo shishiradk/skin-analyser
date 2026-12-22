@@ -1,0 +1,13 @@
+{
+  "date": "2026-11-06",
+  "browser": "ChatGPT in-app browser",
+  "camera_access": false,
+  "fixture": "generated editorial portrait, no real user photo",
+  "checks": {
+    "self_hosted_wasm_initialization_under_production_csp": "passed",
+    "empty_frame_blocks_capture": "passed",
+    "portrait_face_detection": "passed",
+    "dark_frame_blocks_capture": "passed"
+  },
+  "scope": "Actual browser worker integration; does not verify physical cameras, camera permissions, device-specific behavior or clinical model accuracy."
+}

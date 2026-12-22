@@ -1,0 +1,10 @@
+{
+  "firebase": "13.2.0",
+  "auth": "1.13.9",
+  "esbuild": "0.28.2",
+  "bytes": 137869,
+  "sha256": "079361ee4c8b02e58da9f6fcd73577a3f53f8675fdb09f9f744d0419db221529",
+  "source": "https://github.com/firebase/firebase-js-sdk",
+  "source_commit": "632df790d004e9ecac3aba8956b887f7b3d2acfb",
+  "purpose": "Authentication only. No analytics, photo storage or project credentials bundled."
+}

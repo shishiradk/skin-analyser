@@ -30,7 +30,9 @@ parallel inference only makes everyone slower. The queue is what lets a phone sh
 """
 from __future__ import annotations
 
+import asyncio
 import io
+import mimetypes
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -39,12 +41,14 @@ from typing import Optional
 import numpy as np
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
-from PIL import Image
+from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from PIL import Image, ImageOps
 
-from serve import config, schema, security, store
+from serve import config, schema, security, store, pages, accounts, dashboard_api, firebase_auth
 from serve.analyzer import SkinAnalyzer
 from serve.inference_queue import InferenceQueue
+from serve.model_release import fingerprint
 
 log = logging.getLogger("skin.api")
 
@@ -53,34 +57,80 @@ log = logging.getLogger("skin.api")
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024          # 12 MB
 MAX_PIXELS = 50_000_000                       # decompression-bomb guard (~50 MP)
 UI_PATH = Path(__file__).resolve().parent / "ui.html"
+mimetypes.add_type("image/webp", ".webp")
+mimetypes.add_type("text/javascript", ".mjs")
+mimetypes.add_type("application/wasm", ".wasm")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     security.configure_logging()
-    if not config.AUTH_REQUIRED:
+    config.validate_production()
+    accounts.initialize()
+    if not config.AUTH_REQUIRED and not config.PUBLIC_SCANS:
         log.warning("API_KEYS is not set - every endpoint is OPEN. Fine for local runs and the "
                     "public research Space; set API_KEYS before exposing a VPS.")
     pruned = store.prune_history()
     if pruned:
         log.info("pruned %d history rows older than %d days", pruned, config.HISTORY_RETENTION_DAYS)
 
-    # Load all available checkpoints once at startup (slow: ~0.5 GB of weights). Uvicorn does
-    # not accept connections until this returns, so a proxy health check cannot see a
-    # half-loaded server.
-    analyzer = SkinAnalyzer(checkpoint_dir="checkpoints")
-    app.state.analyzer = analyzer
-    log.info("models loaded=%s missing=%s face=%s device=%s",
-             analyzer.loaded, analyzer.missing, analyzer._face_backend, analyzer.device)
-
+    # Load weights off the event loop. Production serves public pages during warmup;
+    # readiness and every submission remain closed until all required models are ready.
     # Every inference - v1 and v2 alike - goes through ONE FIFO queue. See serve/inference_queue.py for
     # why parallel inference on a CPU host is strictly worse than serial.
     def _done(scan_id: str, raw: dict) -> None:
         store.finish_job(scan_id, schema.normalise(raw), raw=raw)
 
-    app.state.queue = InferenceQueue(analyzer.analyze, _done, store.fail_job,
-                                     workers=config.INFERENCE_WORKERS)
-    yield
+    app.state.analyzer = None
+    app.state.queue = None
+    app.state.stopping = False
+
+    async def load_models():
+        from starlette.concurrency import run_in_threadpool
+        try:
+            analyzer = await run_in_threadpool(SkinAnalyzer, checkpoint_dir="checkpoints")
+            if config.MODEL_RELEASE == 'unversioned':
+                config.MODEL_RELEASE = await run_in_threadpool(fingerprint)
+            if app.state.stopping:
+                return
+            app.state.analyzer = analyzer
+            app.state.queue = InferenceQueue(
+                analyzer.analyze, _done, store.fail_job,
+                workers=config.INFERENCE_WORKERS, max_bytes=config.MAX_QUEUE_BYTES)
+            log.info("models loaded=%s missing=%s face=%s device=%s",
+                     analyzer.loaded, analyzer.missing, analyzer._face_backend, analyzer.device)
+        except Exception:
+            log.exception("Model initialization failed; scans remain unavailable")
+            if not config.BACKGROUND_MODEL_LOADING:
+                raise
+
+    async def identity_cleanup():
+        from starlette.concurrency import run_in_threadpool
+        while True:
+            try:
+                await run_in_threadpool(firebase_auth.retry_deletions)
+            except Exception:
+                log.warning('Identity deletion cleanup needs attention; queued requests will retry')
+            await asyncio.sleep(60)
+
+    identity_worker = asyncio.create_task(identity_cleanup())
+    loader = None
+    if config.BACKGROUND_MODEL_LOADING:
+        loader = asyncio.create_task(load_models())
+    else:
+        await load_models()
+    try:
+        yield
+    finally:
+        from starlette.concurrency import run_in_threadpool
+        app.state.stopping = True
+        identity_worker.cancel()
+        await asyncio.gather(identity_worker, return_exceptions=True)
+        if loader is not None:
+            loader.cancel()
+            await asyncio.gather(loader, return_exceptions=True)
+        if app.state.queue is not None:
+            await run_in_threadpool(app.state.queue.close)
 
 
 app = FastAPI(
@@ -92,8 +142,15 @@ app = FastAPI(
     redoc_url=None,
     openapi_url="/openapi.json" if config.DOCS_ENABLED else None,
 )
+app.include_router(dashboard_api.router)
+app.include_router(firebase_auth.router)
 
+app.mount("/assets", StaticFiles(directory=str(UI_PATH.parent / "assets")), name="assets")
+app.add_middleware(security.UploadGateMiddleware)
 app.add_middleware(security.RequestContextMiddleware)
+if config.ALLOWED_HOSTS:
+    from starlette.middleware.trustedhost import TrustedHostMiddleware
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=config.ALLOWED_HOSTS)
 # A native app is not a browser and is unaffected by CORS; this is for the bundled page and
 # any web frontend. "*" for the research Space; list the real origins on a VPS.
 app.add_middleware(
@@ -112,19 +169,89 @@ authed = [Depends(security.require_api_key)]
 
 @app.get("/", include_in_schema=False)
 def ui():
-    """The testing UI. Same origin as the API, so the page needs no CORS and no API host."""
+    """Public product homepage, separate from the scanner workspace."""
+    return _public_page("home")
+
+
+def _public_page(page):
+    if not config.UI_ENABLED:
+        return JSONResponse({"detail": "Website disabled."}, status_code=404)
+    return HTMLResponse(pages.render(page))
+
+
+@app.get("/how-it-works", include_in_schema=False)
+def how_it_works():
+    return _public_page("how")
+
+
+@app.get("/faq", include_in_schema=False)
+def faq_page():
+    return _public_page("faq")
+
+
+@app.get("/privacy", include_in_schema=False)
+def privacy_page():
+    return _public_page("privacy")
+
+
+@app.get("/terms", include_in_schema=False)
+def terms_page():
+    return _public_page("terms")
+
+
+@app.get("/app", include_in_schema=False)
+def app_promotion_page():
+    return _public_page("app")
+
+
+@app.get("/scan", include_in_schema=False)
+def scan_page():
+    """Guided capture and analysis workspace; no client data in marketing pages."""
     if not config.UI_ENABLED or not UI_PATH.is_file():
         return JSONResponse({"detail": "See /health. API contract: docs/API.md"}, status_code=404)
     return FileResponse(UI_PATH, media_type="text/html")
 
 
+@app.get('/dashboard', include_in_schema=False)
+@app.get('/admin', include_in_schema=False)
+def dashboard_page():
+    if not config.UI_ENABLED:
+        raise HTTPException(404, 'Website disabled.')
+    from serve.dashboard_page import render
+    return HTMLResponse(render())
+
+
+def _ready(request: Request) -> bool:
+    a = request.app.state.analyzer
+    return bool(a is not None and request.app.state.queue is not None and a.loaded
+                and (not config.PRODUCTION or (
+                    config.REQUIRED_MODELS.issubset(a.loaded) and a._face_detector is not None)))
+
+
+def _require_ready(request: Request):
+    if not _ready(request):
+        raise HTTPException(status_code=503,
+                            detail="Analysis is warming up. Please try again shortly.",
+                            headers={"Retry-After": "15"})
+
+
+@app.get("/live", include_in_schema=False)
+def live():
+    """Process liveness, independent of model readiness."""
+    return {"status": "ok"}
+
+
 @app.get("/health")
 def health(request: Request):
-    """Liveness + readiness in one. 200 only when models are loaded; a proxy or uptime
-    monitor should treat anything else as down."""
+    """Inference readiness. Use /live separately for website/process liveness."""
     a: SkinAnalyzer = request.app.state.analyzer
+    ready = _ready(request)
+    if config.PRODUCTION:
+        return JSONResponse({"status": "ok" if ready else "not_ready"}, status_code=200 if ready else 503)
+    if a is None:
+        return JSONResponse({"status": "warming_up"}, status_code=503)
     body = {
-        "status": "ok" if a.loaded else "no_models",
+        "status": "ok" if ready else "no_models",
         "device": str(a.device),
         "loaded": a.loaded,
         "missing": a.missing,
@@ -138,7 +265,7 @@ def health(request: Request):
         "storage": store.storage_info(),
         "config": config.summary(),
     }
-    return JSONResponse(body, status_code=200 if a.loaded else 503)
+    return JSONResponse(body, status_code=200 if ready else 503)
 
 
 def _decode(raw: bytes) -> np.ndarray:
@@ -157,7 +284,11 @@ def _decode(raw: bytes) -> np.ndarray:
         w, h = img.size
         if w * h > MAX_PIXELS:
             raise HTTPException(status_code=413, detail=f"Image too large: {w}x{h} pixels.")
-        return np.array(img.convert("RGB"))
+        if img.format not in ("JPEG", "PNG"):
+            raise HTTPException(status_code=400, detail="Choose a JPEG or PNG image.")
+        if getattr(img, "n_frames", 1) != 1:
+            raise HTTPException(status_code=400, detail="Animated images are not supported.")
+        return np.array(ImageOps.exif_transpose(img).convert("RGB"))
     except HTTPException:
         raise
     except Exception:
@@ -167,7 +298,8 @@ def _decode(raw: bytes) -> np.ndarray:
 def _submit(request: Request, arr: np.ndarray, subject_id: Optional[str]) -> tuple:
     """Shared by v1 and v2: create the job and enqueue, or 429 when the backlog is full."""
     q: InferenceQueue = request.app.state.queue
-    scan_id = store.create_job(subject_id)
+    user = accounts.current(request)
+    scan_id = store.create_job(subject_id, account_id=user['id'] if user else None)
     try:
         ahead = q.submit(scan_id, arr, max_pending=config.MAX_QUEUE)
     except InferenceQueue.Full:
@@ -192,10 +324,9 @@ async def analyze(request: Request, file: UploadFile = File(...)):
     the scan_id and where it stands - the result is still coming and can be fetched from
     /v2/scans/{scan_id}. Under a crowd, use v2 and poll instead.
     """
-    a: SkinAnalyzer = request.app.state.analyzer
-    if not a.loaded:
-        raise HTTPException(status_code=503, detail="No models loaded (checkpoints/ empty).")
-    arr = _decode(await file.read())
+    _require_ready(request)
+    from starlette.concurrency import run_in_threadpool
+    arr = await run_in_threadpool(_decode, await file.read(MAX_UPLOAD_BYTES + 1))
     q: InferenceQueue = request.app.state.queue
     scan_id, _ = _submit(request, arr, None)
     # Wait in the threadpool, not on the event loop, or one slow request would stall every
@@ -212,7 +343,7 @@ async def analyze(request: Request, file: UploadFile = File(...)):
     job = store.pop_job(scan_id)
     if not job or job["status"] != "ready":
         raise HTTPException(status_code=500,
-                            detail=(job or {}).get("error") or "Analysis failed.")
+                            detail="Analysis failed. Please try a different photo.")
     return job["raw"]
 
 
@@ -232,12 +363,13 @@ async def create_scan(request: Request,
     error); the inference runs in the FIFO queue. Pass an optional `subject_id` to accumulate
     results for one person over time - no image is ever stored, only scores.
     """
-    a: SkinAnalyzer = request.app.state.analyzer
-    if not a.loaded:
-        raise HTTPException(status_code=503, detail="No models loaded (checkpoints/ empty).")
+    _require_ready(request)
+    if subject_id is not None:
+        _require_subject_history()
     if subject_id is not None and not (1 <= len(subject_id) <= 128):
         raise HTTPException(status_code=400, detail="subject_id must be 1-128 characters.")
-    arr = _decode(await file.read())
+    from starlette.concurrency import run_in_threadpool
+    arr = await run_in_threadpool(_decode, await file.read(MAX_UPLOAD_BYTES + 1))
     q: InferenceQueue = request.app.state.queue
     scan_id, ahead = _submit(request, arr, subject_id)
     return {"scan_id": scan_id, "status": "pending", "poll": f"/v2/scans/{scan_id}",
@@ -253,11 +385,15 @@ def get_scan(request: Request, scan_id: str, format: str = "v2"):
     job = store.get_job(scan_id)
     if not job:
         raise HTTPException(status_code=404, detail="Unknown or expired scan_id.")
+    if job.get('account_id'):
+        user = accounts.current(request)
+        if not user or user['id'] != job['account_id']:
+            raise HTTPException(404, 'Unknown or expired scan_id.')
     out = {k: job[k] for k in ("scan_id", "subject_id", "status", "created_at", "finished_at")}
     if job["status"] == "ready":
         out["result"] = job["raw"] if format == "raw" and job.get("raw") else job["result"]
     elif job["status"] == "failed":
-        out["error"] = job["error"]
+        out["error"] = "Analysis failed. Please try a different photo."
     else:
         # still waiting: tell the phone exactly where it stands so it can show a real
         # progress message instead of a spinner
@@ -268,17 +404,23 @@ def get_scan(request: Request, scan_id: str, format: str = "v2"):
 @app.get("/v2/queue")
 def queue_stats(request: Request):
     """How busy the server is right now. An app can show this before the user even taps."""
+    _require_ready(request)
     return request.app.state.queue.stats()
 
 
-@app.get("/v2/subjects/{subject_id}/scans", dependencies=authed)
+def _require_subject_history():
+    if not config.SUBJECT_HISTORY_ENABLED:
+        raise HTTPException(status_code=403, detail="Subject history is disabled. Use anonymous scans.")
+
+
+@app.get("/v2/subjects/{subject_id}/scans", dependencies=authed + [Depends(_require_subject_history)])
 def subject_scans(subject_id: str, limit: int = 50):
     """Score history for one subject, newest first. Scores only - never images."""
     return {"subject_id": subject_id, "scans": store.subject_history(subject_id, limit),
             "storage": store.storage_info()}
 
 
-@app.get("/v2/subjects/{subject_id}/export", dependencies=authed)
+@app.get("/v2/subjects/{subject_id}/export", dependencies=authed + [Depends(_require_subject_history)])
 def subject_export(subject_id: str):
     """Everything the server holds for this subject, complete. There are no images and no
     other tables, so this response IS the full data-access answer."""
@@ -288,7 +430,7 @@ def subject_export(subject_id: str):
             "retention_days": config.HISTORY_RETENTION_DAYS}
 
 
-@app.delete("/v2/subjects/{subject_id}", dependencies=authed)
+@app.delete("/v2/subjects/{subject_id}", dependencies=authed + [Depends(_require_subject_history)])
 def subject_delete(subject_id: str):
     """Erase all stored data for a subject. Immediate and irreversible.
 

@@ -54,3 +54,18 @@ deploy/.env
 
 # ---- editor atomic-write leftovers ----
 *.tmp.*
+
+# Local launch checks
+.test-tmp/
+
+# Local deployment account storage and CLI credentials
+.local-data/
+.vercel/
+.env.local
+*.gortex.tmp-*
+
+# Machine-local agent config (.codex/config.toml holds an API token) and generated files
+.codex/
+.agents/
+pytest-cache-files-*/
+reports/*.log

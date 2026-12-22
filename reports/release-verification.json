@@ -1,0 +1,19 @@
+{
+  "readiness": "ok",
+  "homepage_security_headers": "passed",
+  "face_detected": true,
+  "metric_count": 5,
+  "inference_seconds": 46.2,
+  "network": "none",
+  "root_filesystem": "read-only",
+  "user": "app",
+  "capabilities": "all dropped",
+  "memory_limit_gib": 6,
+  "python_dependency_lock": "Linux Python 3.11; Pillow 13.0.0",
+  "image_digest": "sha256:eed1b7a9a9584098f4a898411106ffa06603ce7853d31270bfb98ce7d5eda55a",
+  "public_routes_checked": 7,
+  "webp_content_type": "image/webp",
+  "monitor_after_warmup": "all three probes passed",
+  "evidence_source": "Successful container verification command stdout and separate public-route/monitor commands; fixture was the generated editorial portrait. Temporary container report was not exported by Docker cp.",
+  "scope": "Local operational test under concurrent image-audit disk contention; not clinical evaluation or a throughput guarantee."
+}

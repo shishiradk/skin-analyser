@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import collections
 import os
+import logging
 import threading
 import time
 from typing import Any, Callable, Deque, Dict, List, Optional
@@ -41,7 +42,7 @@ from typing import Any, Callable, Deque, Dict, List, Optional
 import numpy as np
 
 MAX_INFLIGHT = max(1, int(os.environ.get("INFERENCE_WORKERS", "1")))
-DEFAULT_LATENCY_S = 8.0          # until we have measured anything; the free Space's steady state
+DEFAULT_LATENCY_S = 60.0 if os.environ.get("APP_ENV") == "production" else 8.0          # until we have measured anything; the free Space's steady state
 LATENCY_WINDOW = 20
 
 
@@ -49,7 +50,10 @@ class InferenceQueue:
     def __init__(self, analyze: Callable[[np.ndarray], Dict[str, Any]],
                  on_done: Callable[[str, Dict[str, Any]], None],
                  on_fail: Callable[[str, str], None],
-                 workers: int = MAX_INFLIGHT):
+                 workers: int = MAX_INFLIGHT, max_bytes: int = 128 * 1024 * 1024):
+        self._bytes = 0
+        self._max_bytes = max_bytes
+        self._closed = False
         self._analyze = analyze
         self._on_done = on_done
         self._on_fail = on_fail
@@ -76,8 +80,11 @@ class InferenceQueue:
         honest 429 with Retry-After is kinder than a five-minute ETA, and it stops one client
         from turning the server into a queue for everyone else."""
         with self._cv:
+            if self._closed or self._bytes + image.nbytes > self._max_bytes:
+                raise InferenceQueue.Full("Queue unavailable or memory budget reached")
             if max_pending is not None and len(self._pending) >= max_pending:
                 raise InferenceQueue.Full(len(self._pending))
+            self._bytes += image.nbytes
             self._images[scan_id] = image
             self._done[scan_id] = threading.Event()
             self._pending.append(scan_id)
@@ -111,11 +118,22 @@ class InferenceQueue:
         with self._lock:
             return {
                 "pending": len(self._pending),
+                "image_bytes": self._bytes,
+                "max_image_bytes": self._max_bytes,
                 "running": len(self._running),
                 "workers": len(self._workers),
                 "avg_seconds": round(self._avg(), 1),
                 "measured": len(self._latencies),
             }
+
+    def close(self, timeout: float = 10.0) -> None:
+        """Stop admission, drain pending work, and bound shutdown waiting."""
+        with self._cv:
+            self._closed = True
+            self._cv.notify_all()
+        deadline = time.monotonic() + timeout
+        for worker in self._workers:
+            worker.join(max(0.0, deadline - time.monotonic()))
 
     # ----------------------------------------------------------------- private
     def _avg(self) -> float:
@@ -128,6 +146,8 @@ class InferenceQueue:
         while True:
             with self._cv:
                 while not self._pending:
+                    if self._closed:
+                        return
                     self._cv.wait()
                 scan_id = self._pending.popleft()
                 image = self._images.pop(scan_id)
@@ -139,6 +159,10 @@ class InferenceQueue:
                 self._finish(scan_id, t0, error=f"{type(e).__name__}: {e}")
             else:
                 self._finish(scan_id, t0, result=result)
+            finally:
+                with self._lock:
+                    self._bytes -= image.nbytes
+                del image
 
     def _finish(self, scan_id: str, t0: float, result: Optional[Dict[str, Any]] = None,
                 error: Optional[str] = None) -> None:
@@ -149,6 +173,12 @@ class InferenceQueue:
                 self._on_done(scan_id, result)           # type: ignore[arg-type]
             else:
                 self._on_fail(scan_id, error)
+        except Exception:
+            logging.getLogger("skin.queue").exception("Inference completion callback failed")
+            try:
+                self._on_fail(scan_id, "Analysis could not be completed.")
+            except Exception:
+                logging.getLogger("skin.queue").exception("Inference failure callback failed")
         finally:
             with self._lock:
                 if error is None:

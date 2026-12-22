@@ -13,6 +13,7 @@ Run from the project root:
 import os
 
 REPO_ID = "shishir11/skin-analyser-api"   # the live HF Space (public)
+REVISION = "6230ea99422fe5d02c9e453cb0053f75fb1d192e"  # reviewed immutable model release
 DEST = "checkpoints"
 # Must match what is actually deployed. This list went stale once already (it named the
 # retired age_vitb16 and wrinkle_best) and silently fetched nothing useful.
@@ -48,7 +49,7 @@ def main() -> None:
             continue
         print(f"[get ] {local}  <-  {REPO_ID}", flush=True)
         try:
-            path = hf_hub_download(repo_id=REPO_ID, repo_type="space", filename=remote)
+            path = hf_hub_download(repo_id=REPO_ID, repo_type="space", filename=remote, revision=REVISION)
         except EntryNotFoundError:
             if remote in OPTIONAL:
                 print(f"[skip] {local} not on the Space yet (optional)", flush=True)

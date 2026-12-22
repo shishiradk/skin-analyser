@@ -20,7 +20,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Face detection uses OpenCV's bundled Haar cascade (no mediapipe — it corrupts cv2).
 RUN pip install --no-cache-dir \
         timm segmentation-models-pytorch opencv-python-headless pillow numpy \
-        fastapi "uvicorn[standard]" python-multipart
+        fastapi "uvicorn[standard]" python-multipart \
+        firebase-admin==7.7.0 "PyJWT[crypto]==2.15.1"
 
 COPY serve/ ./serve/
 # YuNet face-detection ONNX (~230 KB, opencv_zoo) — analyzer prefers it over Haar

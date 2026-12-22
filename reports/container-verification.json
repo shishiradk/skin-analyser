@@ -1,0 +1,13 @@
+{
+  "readiness": "ok",
+  "homepage_security_headers": "passed",
+  "face_detected": true,
+  "metric_count": 5,
+  "inference_seconds": 83.63,
+  "network": "none",
+  "root_filesystem": "read-only",
+  "user": "app",
+  "capabilities": "all dropped",
+  "memory_limit_gib": 6,
+  "python_dependency_lock": "Linux Python 3.11; Pillow 13.0.0"
+}

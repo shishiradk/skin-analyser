@@ -1,0 +1,24 @@
+{
+  "health": "ok",
+  "burst": 1,
+  "submission_codes": [
+    202
+  ],
+  "completed": [
+    {
+      "seconds_from_burst": 128.2,
+      "face_detected": true,
+      "metric_count": 5
+    }
+  ],
+  "queue": {
+    "pending": 0,
+    "image_bytes": 0,
+    "max_image_bytes": 134217728,
+    "running": 0,
+    "workers": 1,
+    "avg_seconds": 127.1,
+    "measured": 1
+  },
+  "runtime": "local real checkpoints; not a clinical accuracy evaluation"
+}

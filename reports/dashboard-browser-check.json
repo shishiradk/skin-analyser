@@ -1,0 +1,16 @@
+{
+  "date": "2026-11-06",
+  "fixture_environment": "separate localhost:8768 QA database, not customer history",
+  "checks": {
+    "sign_in": "passed",
+    "overview": "passed",
+    "history_selection_and_two_scan_comparison": "passed",
+    "unversioned_model_comparison_warning": "passed",
+    "privacy_controls_present": "passed",
+    "role_restricted_aggregate_admin_view": "passed",
+    "mobile_horizontal_overflow": "fixed and rechecked: clientWidth=scrollWidth=375",
+    "real_local_dashboard_registration_form": "passed at localhost:8765/dashboard; no account created by browser"
+  },
+  "training_collection": "disabled",
+  "scope": "Browser layout and interaction checks, supplemented by backend security and real-inference persistence tests. Physical camera acceptance and public release security blockers are unchanged."
+}

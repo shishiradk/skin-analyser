@@ -1,0 +1,15 @@
+# CPU production runtime. Generated Linux/Python 3.11 lock is requirements.lock.
+--index-url https://pypi.org/simple
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.14.0+cpu
+torchvision==0.29.0+cpu
+timm==1.0.29
+segmentation-models-pytorch==0.5.0
+opencv-python-headless==4.11.0.86
+Pillow==13.0.0
+numpy==2.2.6
+fastapi==0.141.1
+uvicorn==0.52.4
+python-multipart==0.0.32
+PyJWT[crypto]==2.15.1
+firebase-admin==7.7.0

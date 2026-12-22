@@ -1,0 +1,10 @@
+{
+  "date": "2026-11-06",
+  "image": "skin-analyser:launch-final",
+  "phase": "cold model initialization",
+  "website": {"http_status": 200, "milliseconds": 24},
+  "process": {"http_status": 200, "milliseconds": 4},
+  "inference_readiness": {"http_status": 503, "milliseconds": 12},
+  "conditions": "offline read-only container; local host simultaneously extracting image for security audit",
+  "interpretation": "Public pages remained available while inference was correctly gated; timings are one local sample, not a latency promise."
+}

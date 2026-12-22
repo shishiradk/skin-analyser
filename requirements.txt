@@ -29,6 +29,10 @@ fastapi>=0.110.0
 uvicorn[standard]>=0.27.0
 python-multipart>=0.0.9
 
+# Optional Google / Apple authentication (disabled until Firebase is configured).
+firebase-admin==7.7.0
+PyJWT[crypto]==2.15.1
+
 # Deploy to / fetch weights from Hugging Face & Kaggle
 huggingface_hub>=0.23.0
 kaggle>=1.6.0

@@ -1,0 +1,14 @@
+{
+  "date": "2026-11-06",
+  "checks": {
+    "self_hosted_firebase_auth_module_initialized_under_csp": "passed",
+    "memory_only_persistence": "initialized in browser fixture",
+    "google_and_apple_buttons": "present, disabled until project setup",
+    "username_fallback": "present; real backend flow passed separately",
+    "real_local_site": "checked at http://127.0.0.1:8765/dashboard"
+  },
+  "firebase_project_configured": false,
+  "live_google_apple_signin_linking_revocation": "unverified; project credentials have not been supplied",
+  "tests": {"python": 159, "firebase_specific": 20, "camera_javascript": 10},
+  "provider_test_scope": "Positive server provider responses mocked; real Admin SDK rejects wrong-project token. No real identity account was used in browser checks."
+}
