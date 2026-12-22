@@ -52,9 +52,11 @@ import torch.nn.functional as F
 try:                      # package import (uvicorn serve.api:app)
     from . import quality
     from . import concerns
+    from . import lighting
 except ImportError:       # flat/script import
     import quality
     import concerns
+    import lighting
 
 # Rule-based skin tone + beta checks (serve/concerns.py). On by default; BETA_CONCERNS=0 turns
 # them off (the models are unaffected).
@@ -73,7 +75,8 @@ class DINOv2Classifier(nn.Module):
     def __init__(self, num_classes: int, embed_dim: int = 768):
         super().__init__()
         self.backbone = torch.hub.load(
-            "facebookresearch/dinov2", "dinov2_vitb14", pretrained=False, verbose=False
+            "facebookresearch/dinov2:7764ea0f912e53c92e82eb78a2a1631e92725fc8",
+            "dinov2_vitb14", pretrained=False, verbose=False, trust_repo=True
         )
         self.classifier = nn.Sequential(
             nn.LayerNorm(embed_dim),
@@ -159,6 +162,8 @@ def _state_dict(ckpt):
 # nb-10 then asked the same question of the other models on THEIR held-out splits:
 #
 #     skin_type  full 0.9095  serve 0.8556  sq1.4 0.8698  sq1.0 0.7651  box 0.6968  -> ADOPT full
+#                SUPERSEDED 2026-11-13 by `match0.21` (see _crop_match): `full` held on dataset
+#                framing but collapsed at webcam framing (98.3% -> 72.2%); match0.21 = full there.
 #     acne       full 0.8345  serve 0.8483  sq1.4 0.8483  sq1.0 0.8103  box 0.7931  -> keep serve
 #     wrinkle    full 0.6318  serve 0.6198  sq1.4 0.6236  sq1.0 0.5863  box 0.5345  -> keep serve
 #                (Dice; `serve` costs 0.012, under the 0.02 pre-registered bar)
@@ -206,6 +211,21 @@ def _rect_sq(k: float):
     return f
 
 
+def _rect_match(frac: float):
+    """The rectangle `_crop_match` slices; the whole image when it is already framed that tightly."""
+    def f(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[_Rect]:
+        bx, by, bw, bh = box
+        h, w = img.shape[:2]
+        side = float(np.sqrt(max(bw * bh, 1.0) / frac))
+        if side >= min(h, w):
+            return (0, 0, w, h)
+        cx, cy = bx + bw / 2, by + bh / 2
+        x1 = float(np.clip(cx - side / 2, 0, w - side))
+        y1 = float(np.clip(cy - side / 2, 0, h - side))
+        return _clip_rect(img, x1, y1, x1 + side, y1 + side)
+    return f
+
+
 def _rect_full(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[_Rect]:
     h, w = img.shape[:2]
     return (0, 0, w, h)
@@ -223,6 +243,27 @@ def _crop_full(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional
     the whole frame. Note the caveat in the model card: a phone selfie is a different kind of
     whole frame from a dataset image."""
     return img
+
+
+def _crop_match(frac: float):
+    """A square around the face sized so the face box fills `frac` of it - the framing the model
+    was trained on - whatever the upload's framing. If that square would not fit in the image,
+    the upload is already framed at least that tightly and is returned whole (== `full`).
+
+    Why skin_type needs it (2026-11-13, 299 images of its own dataset, faces detected): `full`
+    was adopted on dataset photos, where the face box fills a median 20.9% of the frame. A webcam
+    selfie with the face at ~5% of the frame is a different input: `full` fell 98.3% -> 72.2% when
+    the same images were placed on a plain wall at webcam framing, while `match0.21` held 94.0%
+    (paired +21.7 pp, CI [+16.4, +26.8]) and cost -0.3 pp (CI [-2.0, +1.0]) on the original
+    framing. Absolute accuracies are inflated (most of those images were training images); the
+    paired differences are the measurement."""
+    rect = _rect_match(frac)
+
+    def f(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
+        h, w = img.shape[:2]
+        r = rect(img, box, lm)
+        return img if r == (0, 0, w, h) else _slice(img, r)
+    return f
 
 
 def _crop_serve(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
@@ -264,6 +305,7 @@ def _crop_aligned(k: float):
 
 _CROP_REGIMES = {
     "full": _crop_full,
+    "match0.21": _crop_match(0.21),
     "serve": _crop_serve,
     "box": _crop_box,
     **{f"sq{k}": _crop_sq(k) for k in (1.0, 1.2, 1.4, 1.6)},
@@ -272,6 +314,7 @@ _CROP_REGIMES = {
 # Same keys minus the rotating regimes. Kept in step with _CROP_REGIMES by a test.
 _CROP_RECTS = {
     "full": _rect_full,
+    "match0.21": _rect_match(0.21),
     "serve": _rect_serve,
     "box": _rect_box,
     **{f"sq{k}": _rect_sq(k) for k in (1.0, 1.2, 1.4, 1.6)},
@@ -341,14 +384,18 @@ def _read_age_meta(ckpt):
     return mae, by_decade, regime
 
 
-def _read_ensemble_meta(ckpt, partner_file: Optional[str]) -> Optional[Dict]:
-    """The ensemble numbers stamped in an `age_alt` checkpoint, if they were measured WITH
-    `partner_file`. An ensemble's MAE is a property of the pair, not of either member; if the
-    primary that loaded is not the one the alt was measured against, there is no honest number
-    to report and the caller must not serve the combination."""
+def _read_ensemble_meta(ckpt, partner_file) -> Optional[Dict]:
+    """The ensemble numbers stamped in an `age_alt` / `age_v2` checkpoint, if they were measured
+    WITH exactly `partner_file` (one filename for the pair, a list of filenames for the trio). An
+    ensemble's MAE is a property of the whole set, not of any member; if the members that loaded
+    are not the ones it was measured with, there is no honest number to report and the caller
+    must not serve the combination."""
     if not isinstance(ckpt, dict) or partner_file is None:
         return None
-    if ckpt.get("ensemble_with") != partner_file:
+    want = list(partner_file) if isinstance(partner_file, (list, tuple)) else partner_file
+    got = ckpt.get("ensemble_with")
+    got = list(got) if isinstance(got, (list, tuple)) else got
+    if got != want or (isinstance(want, list) and None in want):
         return None
     mae = ckpt.get("ensemble_mae")
     if not isinstance(mae, (int, float)):
@@ -362,6 +409,7 @@ def _read_ensemble_meta(ckpt, partner_file: Optional[str]) -> Optional[Dict]:
         "gain_ci95": ckpt.get("ensemble_gain_ci95"),
         "method": ckpt.get("ensemble_method", "mean of expected ages"),
         "measured_on": ckpt.get("ensemble_measured_on"),
+        "n_members": len(want) + 1 if isinstance(want, list) else 2,
     }
 
 
@@ -454,12 +502,19 @@ class SkinAnalyzer:
         # measured MAE and per-decade table are stamped in THIS checkpoint (`ensemble_*` keys)
         # and are used only when its declared partner is the primary that actually loaded.
         "age_alt": (["age_volo_v3_sq1.0_final.pt"], 224),
+        # Third age member: the v2 weights on the `serve` crop. Worst alone (4.97) but the least
+        # biased on young adults (+0.77 y at 18-24, where v3/v3b read +2.1/+2.7). The equal mean
+        # of all three costs 0.11 y overall and gains 0.28 y at 18-24 / 0.11 y at 15-34 - the
+        # app's audience. Numbers and their derivation: serve/stamp_age_trio.py. Served only
+        # when BOTH partners it was measured with loaded.
+        "age_v2": (["age_volo_v2_member_final.pt"], 224),
         "wrinkle": (["wrinkle_seg_1024_final.pt", "wrinkle_seg_unetpp_final.pt",
                      "wrinkle_seg_unetpp_last.pt", "wrinkle_seg_best.pt"], 512),
     }
     # Absent optional members are simply not loaded - they never appear in `missing`, so a
     # deployment without the second age checkpoint is a healthy single-model deployment.
-    _OPTIONAL = {"age_alt"}
+    _OPTIONAL = {"age_alt", "age_v2"}
+    _AGE_KEYS = ("age", "age_alt", "age_v2")
     # fallback if a checkpoint predates the thresholds (GT coverage quartiles from nb-06)
     _DEFAULT_WRINKLE_THRESHOLDS = [0.0032, 0.0054, 0.0082]
 
@@ -489,6 +544,7 @@ class SkinAnalyzer:
         # actually loaded: {"mae", "mae_by_decade", "with", "gain_ci95", ...}. See _estimate_age.
         self.age_ensemble: Optional[Dict] = None
         self._age_primary_file: Optional[str] = None
+        self._age_alt_file: Optional[str] = None
         # Temperature-scaling constants per classifier, read from the checkpoint key
         # `temperature` (fitted by eval/calibrate.py on the held-out split). 1.0 = the raw
         # softmax, which is what every checkpoint carries until someone runs the fit.
@@ -522,7 +578,7 @@ class SkinAnalyzer:
             return DINOv2Classifier(num_classes=4)
         if key == "oily_seg":
             return _build_segmenter()
-        if key in ("age", "age_alt"):
+        if key in self._AGE_KEYS:
             # arch is determined by which checkpoint was found
             if path is not None and "vitb16" in path.name.lower():
                 return AgeModel("vit_base_patch16_224.augreg_in21k", embed_dim=768)
@@ -540,7 +596,7 @@ class SkinAnalyzer:
                 continue
             try:
                 model = self._build(key, path)
-                ckpt = torch.load(str(path), map_location="cpu")
+                ckpt = torch.load(str(path), map_location="cpu", weights_only=True)
                 if key == "wrinkle" and isinstance(ckpt, dict):
                     self.wrinkle_thresholds = list(
                         ckpt.get("severity_thresholds", self._DEFAULT_WRINKLE_THRESHOLDS))
@@ -571,6 +627,20 @@ class SkinAnalyzer:
                         warnings.warn(f"[age_alt] {path.name} has no ensemble metadata for partner "
                                       f"{self._age_primary_file!r}; loading it would serve an "
                                       f"unmeasured combination - skipped")
+                        continue
+                    self.age_ensemble = ens
+                    self._age_alt_file = path.name
+                elif key == "age_v2":
+                    # the trio's numbers count only if BOTH partners it was measured with are
+                    # the ones that loaded (age_alt was skipped -> _age_alt_file is None -> no)
+                    _, _, v2_regime = _read_age_meta(ckpt)
+                    if v2_regime is not None:
+                        self.crop_regime[key] = v2_regime
+                    ens = _read_ensemble_meta(ckpt, [self._age_primary_file, self._age_alt_file])
+                    if ens is None:
+                        warnings.warn(f"[age_v2] {path.name} was not measured with "
+                                      f"{self._age_primary_file!r} + {self._age_alt_file!r}; "
+                                      f"loading it would serve an unmeasured combination - skipped")
                         continue
                     self.age_ensemble = ens
                 else:
@@ -771,7 +841,7 @@ class SkinAnalyzer:
             masks["wrinkle"] = out["wrinkle"].pop("_mask")
             lap("wrinkle")
         if "age" in self.models:
-            out["age"] = self._estimate_age({k: crop(k) for k in ("age", "age_alt") if k in self.models})
+            out["age"] = self._estimate_age({k: crop(k) for k in self._AGE_KEYS if k in self.models})
             lap("age")
         if "oily_seg" in self.models:
             out["oily_regions"] = self._segment(crop("oily_seg"))
@@ -879,22 +949,34 @@ class SkinAnalyzer:
         return float((probs * bins).sum())
 
     def _estimate_age(self, crops: Dict[str, np.ndarray]) -> Dict:
-        """`crops` maps each loaded age member ("age", optionally "age_alt") to ITS crop.
+        """`crops` maps each loaded age member ("age", optionally "age_alt", "age_v2") to ITS crop.
 
-        With one member this is the v3 estimate. With two, the reported age is the mean of the
-        two expected ages, and the MAE / per-decade table come from the ensemble numbers
-        stamped in the alt checkpoint (measured for exactly this pair on the held-out split).
-        Both members' individual estimates are returned so nothing is hidden by the average."""
-        members = {k: self._expected_age(k, crops[k]) for k in ("age", "age_alt")
-                   if k in self.models and k in crops}
-        ensemble = self.age_ensemble is not None and len(members) == 2
+        With one member this is the v3 estimate. With the full ensemble the reported age is the
+        mean of the members' expected ages, and the MAE / per-decade table come from the numbers
+        stamped in the last member's checkpoint (measured for exactly that set on the held-out
+        split). If the member count does not match what was measured, the ensemble numbers are
+        not reported and the primary alone is served. Every member's estimate is returned so
+        nothing is hidden by the average."""
+        # Warm-lamp / under-exposed crops read older (off-distribution for the daylight
+        # training set). No-op for well-lit crops, so daylight accuracy is untouched.
+        adjusted, light_info = {}, {}
+        for k, c in crops.items():
+            adjusted[k], light_info[k] = lighting.normalise_for_age(c)
+        members = {k: self._expected_age(k, adjusted[k]) for k in self._AGE_KEYS
+                   if k in self.models and k in adjusted}
+        ensemble = (self.age_ensemble is not None
+                    and len(members) == self.age_ensemble.get("n_members", 2))
+        if not ensemble and "age" in members:
+            # an unmeasured subset is never averaged: serve the primary, whose MAE we know
+            members = {"age": members["age"]}
         age = sum(members.values()) / len(members)
         mae = self.age_ensemble["mae"] if ensemble else self.age_mae_years
         mbd = (self.age_ensemble["mae_by_decade"] if ensemble else self.age_mae_by_decade)
         out: Dict = {"predicted_age": round(age, 1),
                      # report the MAE of what actually produced this number, not a constant
                      "mae_years": mae,
-                     "crop_regime": self.crop_regime.get("age", DEFAULT_CROP_REGIME)}
+                     "crop_regime": self.crop_regime.get("age", DEFAULT_CROP_REGIME),
+                     "lighting": light_info.get("age", {"adjusted": False})}
         if mbd:
             # per-decade error measured for THIS model/pair under THIS crop; schema.py uses it
             # for the per-prediction uncertainty instead of a module constant

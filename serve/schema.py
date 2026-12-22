@@ -370,10 +370,11 @@ def normalise(raw: Dict[str, Any]) -> Dict[str, Any]:
             **unc,
             global_mae_years=mae,
             crop_regime=g.get("crop_regime"),
-            # when two age members are loaded the analyzer reports both estimates and the pair's
+            # when several age members are loaded the analyzer reports every estimate and the set's
             # measured gain; forwarded verbatim so the average never hides its inputs
             **({"ensemble": g["ensemble"]} if isinstance(g.get("ensemble"), dict) else {}),
-            basis=("mean of two models' expected values over 101 age bins" if g.get("ensemble")
+            basis=(f"mean of {len(g['ensemble'].get('members') or {}) or 'several'} models' expected "
+                   f"values over 101 age bins" if isinstance(g.get("ensemble"), dict)
                    else "expected value over 101 age bins") + "; rounded - a decimal would imply "
                   "precision this model does not have",
         ))

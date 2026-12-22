@@ -1,0 +1,108 @@
+[{"stream_name":"stderr","time":7.735328975,"data":"/usr/local/lib/python3.13/dist-packages/nbformat/validator.py:434: MissingIDFieldWarning: Cell is missing an id field, this will become a hard error in future nbformat versions. You may want to use `normalize()` on your notebooks before validations (available since nbformat 5.1.4). Previous versions of nbformat are fixing this issue transparently, and will stop doing so in the future.\n"}
+,{"stream_name":"stderr","time":7.73537727,"data":"  _validate(nbdict, ref, version, version_minor, relax_add_props)\n"}
+,{"stream_name":"stderr","time":8.797820438,"data":"0.00s - Debugger warning: It seems that frozen modules are being used, which may\n"}
+,{"stream_name":"stderr","time":8.797864319,"data":"0.00s - make the debugger miss breakpoints. Please pass -Xfrozen_modules=off\n"}
+,{"stream_name":"stderr","time":8.797870648,"data":"0.00s - to python to disable frozen modules.\n"}
+,{"stream_name":"stderr","time":8.797876098,"data":"0.00s - Note: Debugging will proceed. Set PYDEVD_DISABLE_FILE_VALIDATION=1 to disable this validation.\n"}
+,{"stream_name":"stderr","time":9.49542311,"data":"0.00s - Debugger warning: It seems that frozen modules are being used, which may\n"}
+,{"stream_name":"stderr","time":9.495490356,"data":"0.00s - make the debugger miss breakpoints. Please pass -Xfrozen_modules=off\n"}
+,{"stream_name":"stderr","time":9.495497168,"data":"0.00s - to python to disable frozen modules.\n"}
+,{"stream_name":"stderr","time":9.495501529,"data":"0.00s - Note: Debugging will proceed. Set PYDEVD_DISABLE_FILE_VALIDATION=1 to disable this validation.\n"}
+,{"stream_name":"stdout","time":18.556491257,"data":"GPU: Tesla T4\n"}
+,{"stream_name":"stdout","time":18.556529248,"data":"CROP_REGIME = 'serve'\n"}
+,{"stream_name":"stdout","time":18.556533474,"data":"Cell 1 OK.\n"}
+,{"stream_name":"stdout","time":32.547019963,"data":"timm 1.0.30 | albumentations 2.0.8 | cv2 4.14.0\n"}
+,{"stream_name":"stdout","time":32.547057401,"data":"Cell 2 OK.\n"}
+,{"stream_name":"stderr","time":34.697468479,"data":"Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.\n"}
+,{"stream_name":"stderr","time":34.697494727,"data":"\n"}
+,{"stream_name":"stderr","time":34.697500722,"data":"Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.\n"}
+,{"stream_name":"stdout","time":34.742295967,"data":"  head_dirs  ['/kaggle/input/datasets/sebastiendelprat/utk-head-data-set/test', '/kaggle/input/datasets/sebastiendelprat/utk-head-data-set/train', '/kaggle/input/datasets/sebastiendelprat/utk-head-data-set/validation']\n"}
+,{"stream_name":"stdout","time":34.742333765,"data":"  appa_dir   /kaggle/input/datasets/abhikjha/appa-real-face-cropped/final_files/final_files\n"}
+,{"stream_name":"stdout","time":34.742343654,"data":"  appa_csv   /kaggle/input/datasets/abhikjha/appa-real-face-cropped/labels.csv\n"}
+,{"stream_name":"stdout","time":34.742346717,"data":"  val_csv    /kaggle/input/notebooks/shishiradhikari11/age-fairness-audit/age_fairness_per_image.csv\n"}
+,{"stream_name":"stdout","time":34.742350474,"data":"  v2_ckpt    /kaggle/input/notebooks/shishiradhikari11/age-estimation-v2-mivolo/age_volo_mivolo_final.pt\n"}
+,{"stream_name":"stdout","time":34.742353228,"data":"  mivolo     /kaggle/input/datasets/tientuevu/mivolo-weight/model_imdb_cross_person_4.22_99.46.pth\n"}
+,{"stream_name":"stdout","time":35.848430001,"data":"  yunet      /root/.cache/huggingface/hub/spaces--shishir11--skin-analyser-api/snapshots/6230ea99422fe5d02c9e453cb0053f75fb1d192e/models/yunet.onnx\n"}
+,{"stream_name":"stdout","time":35.848465838,"data":"Cell 3 OK.\n"}
+,{"stream_name":"stdout","time":36.547348007,"data":"utk-head images with a parseable age: 22882\n"}
+,{"stream_name":"stdout","time":419.212206911,"data":"YuNet + 'serve' crop: 22876/22882 faces (100.0%) in 383s\n"}
+,{"stream_name":"stdout","time":419.212270123,"data":"  val  3402 of nb-08's 3556 (rest: no face found in the utk-head cut)\n"}
+,{"stream_name":"stdout","time":419.212278283,"data":"  train 19474 utk-head\n"}
+,{"stream_name":"stdout","time":420.998328701,"data":"  train +7591 APPA-REAL (real ages, mean 31.2)\n"}
+,{"stream_name":"stdout","time":420.998367055,"data":"TRAIN 27065 | VAL 3402\n"}
+,{"stream_name":"stdout","time":420.998372822,"data":"Cell 4 OK.\n"}
+,{"stream_name":"stdout","time":423.473772599,"data":"init: v2:age_volo_mivolo_final.pt | params 26.0M\n"}
+,{"stream_name":"stdout","time":447.947313245,"data":"GATE: v2 on 'serve' crops of the val faces: MAE 4.967 (v2 on its own aligned crops, same faces: 4.275, published 4.23)\n"}
+,{"stream_name":"stdout","time":447.947353475,"data":"      -\u003e compare with nb-09's number for this regime; they should agree within ~0.5 y.\n"}
+,{"stream_name":"stdout","time":447.947360041,"data":"Cell 5 OK.\n"}
+,{"stream_name":"stdout","time":448.001935887,"data":"  ages   0- 15: natural  13.7% of draws -\u003e balanced  15.7%\n"}
+,{"stream_name":"stdout","time":448.001999246,"data":"  ages  15- 25: natural  16.6% of draws -\u003e balanced  14.2%\n"}
+,{"stream_name":"stdout","time":448.002024669,"data":"  ages  25- 35: natural  30.6% of draws -\u003e balanced  19.2%\n"}
+,{"stream_name":"stdout","time":448.002028381,"data":"  ages  35- 60: natural  29.2% of draws -\u003e balanced  29.7%\n"}
+,{"stream_name":"stdout","time":448.002031963,"data":"  ages  60-101: natural   9.8% of draws -\u003e balanced  20.4%\n"}
+,{"stream_name":"stdout","time":448.002051948,"data":"train 845 batches/epoch | val 54 batches\n"}
+,{"stream_name":"stdout","time":755.26131339,"data":"Ep  1/30 | loss 1.2152 | val MAE 4.620 y | w5 65.6% | 307s\n"}
+,{"stream_name":"stdout","time":755.315795385,"data":"   best 4.620\n"}
+,{"stream_name":"stdout","time":972.979618231,"data":"Ep  2/30 | loss 1.1809 | val MAE 4.626 y | w5 65.6% | 218s\n"}
+,{"stream_name":"stdout","time":972.979656846,"data":"epoch 3: backbone unfrozen\n"}
+,{"stream_name":"stdout","time":1545.279510481,"data":"Ep  3/30 | loss 1.1090 | val MAE 4.352 y | w5 68.1% | 572s\n"}
+,{"stream_name":"stdout","time":1545.398441837,"data":"   best 4.352\n"}
+,{"stream_name":"stdout","time":2118.813090563,"data":"Ep  4/30 | loss 1.0794 | val MAE 4.500 y | w5 66.1% | 573s\n"}
+,{"stream_name":"stdout","time":2693.723327774,"data":"Ep  5/30 | loss 1.0454 | val MAE 4.314 y | w5 68.0% | 575s\n"}
+,{"stream_name":"stdout","time":2693.830887556,"data":"   best 4.314\n"}
+,{"stream_name":"stdout","time":3268.227510136,"data":"Ep  6/30 | loss 1.0206 | val MAE 4.325 y | w5 68.0% | 574s\n"}
+,{"stream_name":"stdout","time":3840.844195386,"data":"Ep  7/30 | loss 0.9937 | val MAE 4.325 y | w5 68.7% | 572s\n"}
+,{"stream_name":"stdout","time":4413.85856943,"data":"Ep  8/30 | loss 0.9827 | val MAE 4.276 y | w5 68.5% | 573s\n"}
+,{"stream_name":"stdout","time":4413.973830784,"data":"   best 4.276\n"}
+,{"stream_name":"stdout","time":4986.341207847,"data":"Ep  9/30 | loss 0.9691 | val MAE 4.356 y | w5 68.0% | 572s\n"}
+,{"stream_name":"stdout","time":5558.973738628,"data":"Ep 10/30 | loss 0.9448 | val MAE 4.349 y | w5 67.7% | 572s\n"}
+,{"stream_name":"stdout","time":6132.830338827,"data":"Ep 11/30 | loss 0.9395 | val MAE 4.359 y | w5 67.4% | 574s\n"}
+,{"stream_name":"stdout","time":6706.921392846,"data":"Ep 12/30 | loss 0.9086 | val MAE 4.300 y | w5 68.2% | 574s\n"}
+,{"stream_name":"stdout","time":7281.223667282,"data":"Ep 13/30 | loss 0.9084 | val MAE 4.263 y | w5 68.9% | 574s\n"}
+,{"stream_name":"stdout","time":7281.346804437,"data":"   best 4.263\n"}
+,{"stream_name":"stdout","time":7854.937363061,"data":"Ep 14/30 | loss 0.8825 | val MAE 4.239 y | w5 69.4% | 573s\n"}
+,{"stream_name":"stdout","time":7855.036345932,"data":"   best 4.239\n"}
+,{"stream_name":"stdout","time":8427.784741419,"data":"Ep 15/30 | loss 0.8897 | val MAE 4.322 y | w5 68.1% | 573s\n"}
+,{"stream_name":"stdout","time":9001.502822608,"data":"Ep 16/30 | loss 0.8696 | val MAE 4.291 y | w5 69.0% | 574s\n"}
+,{"stream_name":"stdout","time":9575.336854261,"data":"Ep 17/30 | loss 0.8590 | val MAE 4.259 y | w5 69.0% | 574s\n"}
+,{"stream_name":"stdout","time":10149.174184602,"data":"Ep 18/30 | loss 0.8484 | val MAE 4.285 y | w5 68.4% | 574s\n"}
+,{"stream_name":"stdout","time":10722.891074256,"data":"Ep 19/30 | loss 0.8428 | val MAE 4.316 y | w5 68.1% | 574s\n"}
+,{"stream_name":"stdout","time":11294.673827392,"data":"Ep 20/30 | loss 0.8309 | val MAE 4.361 y | w5 68.1% | 572s\n"}
+,{"stream_name":"stdout","time":11867.886559257,"data":"Ep 21/30 | loss 0.8290 | val MAE 4.304 y | w5 68.3% | 573s\n"}
+,{"stream_name":"stdout","time":12441.046876192,"data":"Ep 22/30 | loss 0.8252 | val MAE 4.299 y | w5 69.0% | 573s\n"}
+,{"stream_name":"stdout","time":12441.046911864,"data":"early stop at 22\n"}
+,{"stream_name":"stdout","time":12441.046917557,"data":"\n"}
+,{"stream_name":"stdout","time":12441.046922023,"data":"best val MAE (serving crops): 4.239 y\n"}
+,{"stream_name":"stdout","time":12441.046926755,"data":"Cell 6 OK.\n"}
+,{"stream_name":"stdout","time":12465.590400585,"data":"=== v4 on 'serve' crops (what serving will see) ===\n"}
+,{"stream_name":"stdout","time":12465.590435413,"data":"MAE 4.239 y | RMSE 6.167 | w1 20.8% w3 50.9% w5 69.4%\n"}
+,{"stream_name":"stdout","time":12465.590443092,"data":"vs v2 on the SAME serving crops : 4.967 -\u003e 4.239  (+0.728 y, paired 95% CI [+0.606,+0.848])\n"}
+,{"stream_name":"stdout","time":12465.590449485,"data":"vs v2 on its OWN aligned crops   : 4.275 -\u003e 4.239  (+0.036 y, CI [-0.071,+0.132])\n"}
+,{"stream_name":"stdout","time":12465.590454567,"data":"\n"}
+,{"stream_name":"stdout","time":12465.590459246,"data":"MAE / signed error by decade (signed \u003c 0 = reads too young):\n"}
+,{"stream_name":"stdout","time":12465.590463642,"data":"    0s  MAE  1.82   signed +1.28\n"}
+,{"stream_name":"stdout","time":12465.590468336,"data":"   10s  MAE  3.14   signed +1.16\n"}
+,{"stream_name":"stdout","time":12465.59047293,"data":"   20s  MAE  3.30   signed +1.71\n"}
+,{"stream_name":"stdout","time":12465.590477973,"data":"   30s  MAE  4.52   signed -0.27\n"}
+,{"stream_name":"stdout","time":12465.590482633,"data":"   40s  MAE  5.96   signed -1.15\n"}
+,{"stream_name":"stdout","time":12465.590487259,"data":"   50s  MAE  6.01   signed -0.66\n"}
+,{"stream_name":"stdout","time":12465.590501328,"data":"   60s  MAE  5.87   signed -1.28\n"}
+,{"stream_name":"stdout","time":12465.590505424,"data":"   70s  MAE  6.25   signed -2.42\n"}
+,{"stream_name":"stdout","time":12465.590508656,"data":"   80s  MAE  6.24   signed -4.20\n"}
+,{"stream_name":"stdout","time":12465.590513135,"data":"   90s  MAE  8.07   signed -7.21\n"}
+,{"stream_name":"stdout","time":12465.590533012,"data":"\n"}
+,{"stream_name":"stdout","time":12465.590538229,"data":"18-24 (n=395): signed +2.18 y (v3 +2.14) | MAE 3.49\n"}
+,{"stream_name":"stdout","time":12465.590544054,"data":"60+   (n=412): signed -2.52 y (v3 -4.12) | MAE 6.20\n"}
+,{"stream_name":"stdout","time":12465.590549656,"data":"VERDICT: KEEP v3  (needs 18-24 bias \u003c= +1.20 and MAE \u003c= 4.246; got +2.18 and 4.239)\n"}
+,{"stream_name":"stdout","time":12465.932337315,"data":"\n"}
+,{"stream_name":"stdout","time":12465.932375188,"data":"saved /kaggle/working/age_volo_v4_serve_final.pt (104 MB) + age_v4_report.json + age_v4_per_image.csv\n"}
+,{"stream_name":"stdout","time":12466.385044748,"data":"Cell 7 OK.\n"}
+,{"stream_name":"stderr","time":12473.027036186,"data":"/usr/local/lib/python3.13/dist-packages/mistune.py:435: SyntaxWarning: invalid escape sequence '\\|'\n"}
+,{"stream_name":"stderr","time":12473.027066186,"data":"  cells[i][c] = re.sub('\\\\\\\\\\|', '|', cell)\n"}
+,{"stream_name":"stderr","time":12473.219067306,"data":"/usr/local/lib/python3.13/dist-packages/nbconvert/filters/filter_links.py:36: SyntaxWarning: invalid escape sequence '\\_'\n"}
+,{"stream_name":"stderr","time":12473.219093924,"data":"  text = re.sub(r'_', '\\_', text) # Escape underscores in display text\n"}
+,{"stream_name":"stderr","time":12474.095107709,"data":"[NbConvertApp] Converting notebook __notebook__.ipynb to notebook\n"}
+,{"stream_name":"stderr","time":12474.18709624,"data":"[NbConvertApp] Writing 59864 bytes to __notebook__.ipynb\n"}
+,{"stream_name":"stderr","time":12476.953786484,"data":"[NbConvertApp] Converting notebook __notebook__.ipynb to html\n"}
+,{"stream_name":"stderr","time":12477.619141232,"data":"[NbConvertApp] Writing 436130 bytes to __results__.html\n"}
+]
