@@ -149,6 +149,24 @@ def _repeatability(items, pred) -> Optional[float]:
     return round(float(np.mean(sds)), 3) if sds else None
 
 
+def _label_flags(a) -> List[str]:
+    """Reasons a run can never ship, read from the data itself: draft (model) grades in the
+    labels file, or photos imported as research-prototype only."""
+    flags = []
+    try:
+        with open(a.labels, newline="", encoding="utf-8") as fh:
+            if any((r.get("label_kind") or "") == "model_draft" for r in csv.DictReader(fh)):
+                flags.append("trained on draft model grades, not human grades")
+    except (OSError, UnicodeDecodeError):
+        pass
+    if a.photos and Path(a.photos).exists():
+        for ln in Path(a.photos).read_text(encoding="utf-8").splitlines():
+            if '"use": "prototype_only"' in ln:
+                flags.append("includes photos licensed or consented for research prototypes only")
+                break
+    return flags
+
+
 def train(a) -> Dict:
     random.seed(a.seed)
     np.random.seed(a.seed)
@@ -163,6 +181,7 @@ def train(a) -> Dict:
         recs = D.load_killa92(Path(a.labels), Path(a.images), a.attr)
     if not recs:
         raise SystemExit("no graded photos found")
+    label_flags = _label_flags(a)
     crops = D.build_crops(recs, a.attr, out / "crops", width=max(a.size, 448))
     split = D.split_by_person([r for r, _ in crops], a.test_frac, a.val_frac, a.seed)
     where = {id(r): k for k, v in split.items() for r in v}
@@ -242,8 +261,9 @@ def train(a) -> Dict:
         reasons.append("the same person's photos disagree by more than 0.5 grade")
     if a.source != "collect":
         reasons.append("trained on public prototype data, not the consented global set")
+    reasons += label_flags
     report = {
-        "attr": a.attr, "mode": a.mode, "backbone": a.backbone, "source": a.source,
+        "attr": a.attr, "mode": a.mode, "backbone": a.backbone, "source": a.source, "label_flags": label_flags,
         "created": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "grade_max": a.grade_max,
         "input_wh": list(wh), "split_photos": {k: len(v) for k, v in items.items()},
         "split_people": {k: len({r.person for r, _ in v}) for k, v in items.items()},

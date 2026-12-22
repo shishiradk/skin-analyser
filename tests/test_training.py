@@ -104,3 +104,87 @@ def test_end_to_end(dataset, tmp_path, mode):
     assert any("tone" in r for r in saved["not_ready_because"])
     ck = torch.load(out / "model.pt", weights_only=False)
     assert ck["crop"] == "eye_strip" and ck["n_grades"] == 5
+
+
+# ---- outside photo sets and draft labels -------------------------------------------------
+from train import external_import as XI  # noqa: E402
+from train import draft_label as DL  # noqa: E402
+
+
+def test_manifest_excludes_sets_without_consent_or_commercial_licence():
+    m = XI.load_manifest()
+    assert m["free_stock"]["verdict"] == "excluded" and m["ffhq"]["verdict"] == "excluded"
+    assert m["scin"]["verdict"] == "excluded" and m["london_set"]["verdict"] == "prototype_only"
+    assert all(s.get("reason") and s.get("licence") for s in m.values())
+
+
+def test_import_refuses_excluded_and_unflagged_prototype_sources(dataset, tmp_path):
+    with pytest.raises(SystemExit, match="excluded"):
+        XI.run("ffhq", dataset / "images", tmp_path / "x")
+    with pytest.raises(SystemExit, match="prototype-only"):
+        XI.run("london_set", dataset / "images", tmp_path / "x")
+
+
+def _imported(dataset, tmp_path):
+    out = tmp_path / "ext"
+    big = tmp_path / "big"
+    big.mkdir()
+    for f in sorted((dataset / "images").glob("p00*_1.jpg"))[:8]:      # YuNet needs a real-looking face;
+        img = cv2.imread(str(f))                                       # synthetic faces are not detected,
+        cv2.imwrite(str(big / f.name), img)                            # so plant rows directly instead
+    (out / "images").mkdir(parents=True)
+    rows = []
+    for i, f in enumerate(sorted(big.glob("*.jpg"))):
+        name = f"london_set__{f.stem}.jpg"
+        cv2.imwrite(str(out / "images" / name), cv2.imread(str(f)))
+        rows.append({"file": name, "participant_id": f"london_set:{i}", "source": "london_set",
+                     "use": "prototype_only", "landmarks": C.TEMPLATE.tolist(), "self_reported": {}})
+    (out / "photos.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return out
+
+
+def test_draft_sheets_record_review_and_compare(dataset, tmp_path):
+    ext = _imported(dataset, tmp_path)
+    sd = DL.sheets(ext, "dark_circles")
+    assert (sd / "sheet_001.jpg").exists()
+    idx = list(csv.DictReader(open(sd / "index.csv")))
+    g = tmp_path / "grades.csv"
+    with open(g, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["sheet", "cell", "grade", "note"])
+        for k, r in enumerate(idx):
+            w.writerow([r["sheet"], r["cell"], "x" if k == 0 else k % 5, ""])
+    DL.record(ext, "dark_circles", g, "claude-draft-v1")
+    drafts = list(csv.DictReader(open(ext / "draft_labels.csv")))
+    assert all(r["label_kind"] == "model_draft" and r["labeller"] == "claude-draft-v1" for r in drafts)
+    assert sum(1 for r in drafts if r["grade"] == "") == 1
+    to = tmp_path / "collect_data"
+    pick = DL.review_sample(ext, "dark_circles", 0.1, to)
+    assert pick and (to / "photos.jsonl").exists()
+    assert "grade" not in (to / "photos.jsonl").read_text()        # the grader never sees the draft
+    lab = tmp_path / "labels.csv"
+    with open(lab, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["file", "participant_id", "rater", "dark_circles", "cannot_grade"])
+        for r in drafts:
+            if r["grade"] != "":
+                w.writerow([r["file"], "", "derm", r["grade"], ""])
+    rep = DL.compare(ext, "dark_circles", lab)
+    assert rep["n"] < 10 or rep["alpha_interval"] == pytest.approx(1.0)
+
+
+def test_training_on_draft_labels_is_never_ship_ready(dataset, tmp_path):
+    lab = tmp_path / "draft.csv"
+    with open(dataset / "labels_mean.csv") as src, open(lab, "w", newline="") as dst:
+        r = csv.DictReader(src)
+        w = csv.writer(dst)
+        w.writerow(["file", "dark_circles", "label_kind", "monk_group"])
+        for row in r:
+            w.writerow([row["file"], row["dark_circles"], "model_draft", row["monk_group"]])
+    a = T.parse(["--attr", "dark_circles", "--labels", str(lab), "--images", str(dataset / "images"),
+                 "--photos", str(dataset / "photos.jsonl"), "--backbone", "tiny", "--mode", "probe",
+                 "--size", "224", "--epochs", "1", "--batch", "8", "--workers", "0", "--device", "cpu",
+                 "--out", str(tmp_path / "run"), "--skip-rule-baseline", "--test-frac", "0.25", "--val-frac", "0.25"])
+    rep = T.train(a)
+    assert rep["ship_ready"] is False
+    assert "trained on draft model grades, not human grades" in rep["not_ready_because"]

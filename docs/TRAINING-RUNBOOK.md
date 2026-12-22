@@ -91,3 +91,28 @@ expected for the pilot and only clears at full size.
 `ship_ready: true`, which needs the per-tone gate to pass. Then wire the checkpoint into the
 app in place of the beta measure (a small change to `serve/analyzer.py`, not built yet on
 purpose: there is no model worth serving until then).
+
+## Outside photo sets and draft labels (added 2026-12-22)
+
+`data/external_sources.json` lists every outside face set checked, with licence, consent and a
+verdict. As of 2026-12-22 none of the downloadable sets meets both bars (licence allows
+commercial training, and the people pictured agreed to it):
+- free stock and public-domain photos cover copyright only, not the subject's consent or
+  biometric law;
+- FFHQ, the Chicago Face Database and MST-E do not allow commercial training;
+- MTF has no consent from the people pictured;
+- SCIN covers the eyes with black boxes;
+- the London Set has signed consent, but only for research: prototype use only, if your lawyer
+  agrees;
+- paid vendors with signed model releases are the only ready-made route that can meet both.
+
+Tools for any set that is allowed:
+```
+python -m train.external_import --source <id> --images <folder> --out external_data [--prototype-only]
+python -m train.draft_label sheets --data external_data           # contact sheets to draft-grade
+python -m train.draft_label record --data external_data --grades grades.csv --labeller claude-draft-v1
+python -m train.draft_label review-sample --data external_data --frac 0.1 --to collect_data
+python -m train.draft_label compare --data external_data --labels labels.csv   # after the dermatologist
+```
+Draft grades live only in `external_data/draft_labels.csv` (label_kind=model_draft). A model
+trained on them, or on prototype-only photos, is always reported `ship_ready: false`.
