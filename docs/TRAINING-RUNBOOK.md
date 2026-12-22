@@ -34,11 +34,17 @@ not ship.
 On Kaggle: new notebook, GPU T4, Internet on, add the killa92 dataset, then
 
 ```
-!git clone https://github.com/shishiradk/skin-analyser && cd skin-analyser
+!git clone https://github.com/shishiradk/skin-analyser
+%cd skin-analyser
 !pip install -q openpyxl
+
+# the 200 grades are split over two sheets (150 + 50): join them
+import pandas as pd, pathlib
+base = next(pathlib.Path("/kaggle/input").rglob("skin_type_classification_dataset"))
+pd.concat([pd.read_excel(p) for p in sorted(base.glob("*.xlsx"))]).to_csv("killa92.csv", index=False)
+
 !python -m train.train_concern --attr dark_circles --source killa92 --grade-max 5 \
-    --labels /kaggle/input/facial-skin-analysis-and-type-classification/<sheet>.xlsx \
-    --images /kaggle/input/facial-skin-analysis-and-type-classification --mode probe --epochs 40
+    --labels killa92.csv --images {base} --mode probe --epochs 40
 ```
 
 (The repo is private, so the notebook needs a GitHub token as a Kaggle secret to clone it, or

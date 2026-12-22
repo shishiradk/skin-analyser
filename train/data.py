@@ -77,26 +77,29 @@ def load_collect(labels_mean: Path, images: Path, photos_jsonl: Path, attr: str)
 
 
 def load_killa92(sheet: Path, images: Path, attr: str) -> List[Record]:
-    from eval.probe_new_concerns import _read_labels
+    from eval.probe_new_concerns import _read_labels, image_key
     rows = _read_labels(Path(sheet))
     if not rows:
         return []
     col = next((h for h in rows[0] if re.search(KILLA92_COLUMNS[attr], str(h), re.I)), None)
     if col is None:
         raise SystemExit(f"no column for {attr} in {sheet}; headers: {list(rows[0])}")
-    index = {p.stem.lower(): p for p in Path(images).rglob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png")}
+    index = {image_key(p.name): p for p in Path(images).rglob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png")}
     out = []
     for row in rows:
-        stem = next((Path(str(v)).stem.lower() for k, v in row.items()
+        stem = next((image_key(v) for k, v in row.items()
                      if v is not None and re.search(r"image|file|id", str(k), re.I)
-                     and Path(str(v)).stem.lower() in index), None)
+                     and image_key(v) in index), None)
         if stem is None or row.get(col) in (None, ""):
             continue
         try:
             g = float(row[col])
         except (TypeError, ValueError):
             continue
-        out.append(Record(index[stem], g, stem, None, None))   # one photo per person assumed
+        # The set holds several augmented copies of one photo (name + ".rf.<hash>"). They must
+        # share a person, or copies of the same face land in both train and test.
+        source = re.sub(r"(-copy)?(_jpe?g|_png)?\.rf\..*$", "", stem)
+        out.append(Record(index[stem], g, source, None, None))   # one source photo per person assumed
     return out
 
 

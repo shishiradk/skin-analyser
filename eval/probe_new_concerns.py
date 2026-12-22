@@ -140,20 +140,28 @@ def _read_labels(path: Path) -> List[Dict[str, Any]]:
         return list(csv.DictReader(fh))
 
 
+def image_key(name: Any) -> str:
+    """A file name without its image extension, for matching label rows to photos. Path.stem is
+    wrong here: most killa92 rows name the photo without ".jpg" ("..._jpg.rf.<hash>"), and stem
+    then cuts the hash off, so 128 of the 150 rows in the train sheet matched no photo."""
+    base = re.split(r"[\\/]", str(name).strip())[-1].lower()
+    return re.sub(r"\.(jpe?g|png)$", "", base)
+
+
 def _image_for(row: Dict[str, Any], images: Path, index: Dict[str, Path]) -> Optional[Path]:
     for k, v in row.items():
         if v is None:
             continue
         if re.search(r"image|file|id", str(k), re.I):
-            stem = Path(str(v)).stem.lower()
-            if stem in index:
-                return index[stem]
+            key = image_key(v)
+            if key in index:
+                return index[key]
     return None
 
 
 def cmd_grades(a) -> Dict[str, Any]:
     images = Path(a.images)
-    index = {p.stem.lower(): p for p in images.rglob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png")}
+    index = {image_key(p.name): p for p in images.rglob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png")}
     rows = _read_labels(Path(a.labels))
     if not rows:
         sys.exit("no label rows")

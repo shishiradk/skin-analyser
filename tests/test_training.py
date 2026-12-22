@@ -78,6 +78,19 @@ def test_split_is_independent_of_file_order(dataset):
     assert a == b
 
 
+def test_killa92_names_without_extension_match_and_copies_share_a_person(tmp_path):
+    names = ["oily_1ad8-Copy_jpg.rf.9fec37dd", "oily_1ad8_jpg.rf.570a8538", "dry_77_jpg.rf.aa11"]
+    for n in names:
+        (tmp_path / f"{n}.jpg").write_bytes(b"x")
+    sheet = tmp_path / "labels.csv"
+    # as in the real sheets: some rows carry the extension, most do not
+    sheet.write_text("Image_ID,Dark circles around eyes(0-5)\n"
+                     f"{names[0]},2\n{names[1]}.jpg,1\n{names[2]},3\n", encoding="utf-8")
+    recs = D.load_killa92(sheet, tmp_path, "dark_circles")
+    assert [r.path.name for r in recs] == [f"{n}.jpg" for n in names]
+    assert [r.person for r in recs] == ["oily_1ad8", "oily_1ad8", "dry_77"]
+
+
 def test_eye_strip_is_wider_than_tall(dataset):
     img = cv2.cvtColor(cv2.imread(str(dataset / "images" / "p000_1.jpg")), cv2.COLOR_BGR2RGB)
     s = D.crop_for("dark_circles", img, C.TEMPLATE, 448)
