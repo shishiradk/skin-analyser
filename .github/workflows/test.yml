@@ -21,16 +21,27 @@ jobs:
       - name: Install the locked production runtime and test tools
         run: |
           pip install --quiet --require-hashes --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.lock
-          pip install --quiet pytest==9.1.1 httpx==0.28.1 bandit
-      - name: Static security checks (medium and high findings block publication)
-        run: bandit -r serve -ll
-      - name: Check public release dependency advisories
-        run: |
-          pip install --quiet pip-audit
-          pip-audit -r requirements.lock --disable-pip --no-deps
-          python -c "import pathlib,re; s=pathlib.Path('requirements.lock').read_text(); pathlib.Path('/tmp/audit-torch.txt').write_text('\n'.join(re.findall(r'^(?:torch|torchvision)==[^\s]+',s,re.M)).replace('+cpu','')+'\n')"
-          pip-audit -r /tmp/audit-torch.txt --disable-pip --no-deps
+          pip install --quiet pytest==9.1.1 httpx==0.28.1
       - name: Run tests
         run: python -m pytest tests/ -q -p no:cacheprovider
       - name: Camera capture checks
         run: node --test tests/capture-quality.test.mjs tests/camera-guide.test.mjs
+
+  # A separate job, so a new advisory does not hide the test results. It still fails this
+  # workflow, and with it every build that `needs` it.
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install the audit tools
+        run: pip install --quiet bandit pip-audit
+      - name: Static security checks (medium and high findings block publication)
+        run: bandit -r serve -ll
+      - name: Check public release dependency advisories
+        run: |
+          pip-audit -r requirements.lock --disable-pip --no-deps
+          python -c "import pathlib,re; s=pathlib.Path('requirements.lock').read_text(); pathlib.Path('/tmp/audit-torch.txt').write_text('\n'.join(re.findall(r'^(?:torch|torchvision)==[^\s]+',s,re.M)).replace('+cpu','')+'\n')"
+          pip-audit -r /tmp/audit-torch.txt --disable-pip --no-deps

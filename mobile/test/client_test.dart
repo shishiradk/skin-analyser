@@ -35,6 +35,37 @@ void main() {
     expect(body, contains('name="file"'));
   });
 
+  test('a server without history gets the scan again without the subject id', () async {
+    final bodies = <String>[];
+    final client = SkinApiClient(
+      baseUrl: 'https://api.example',
+      httpClient: MockClient((req) async {
+        bodies.add(req.body);
+        if (bodies.length == 1) return json({'detail': 'Subject history is disabled. Use anonymous scans.'}, 403);
+        return json({'scan_id': 'abc', 'status': 'pending', 'queue': {'ahead': 0}}, 202);
+      }),
+    );
+    final r = await client.submitScan(utf8.encode('jpeg'), subjectId: 'sub1', tags: ['stress']);
+    expect(r.scanId, 'abc');
+    expect(r.historyOff, isTrue);
+    expect(bodies, hasLength(2));
+    expect(bodies.last, isNot(contains('subject_id')));
+    expect(bodies.last, contains('name="file"'));
+  });
+
+  test('any other 403 is not retried', () async {
+    var calls = 0;
+    final client = SkinApiClient(
+      baseUrl: 'https://api.example',
+      httpClient: MockClient((req) async {
+        calls++;
+        return json({'detail': 'forbidden'}, 403);
+      }),
+    );
+    await expectLater(client.submitScan(utf8.encode('jpeg'), subjectId: 'sub1'), throwsA(isA<ApiException>()));
+    expect(calls, 1);
+  });
+
   test('watchScan polls the same id until ready and waits out a 429', () async {
     var calls = 0;
     final client = SkinApiClient(
