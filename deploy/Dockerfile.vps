@@ -3,55 +3,56 @@
 # Differences from ./Dockerfile (the Hugging Face Space image):
 #   * runs as a non-root user            (a compromised process cannot touch the host)
 #   * HEALTHCHECK on /health             (compose / the proxy know when it is really up)
-#   * port 8000, production env defaults (docs off, UI off - the app has docs/API.md)
+#   * port 8000, production website enabled, development docs disabled
 #   * /data volume for the SQLite history (survives restarts and image upgrades)
 #
 # Build (weights must already be in checkpoints/ - run serve/fetch_checkpoints_hf.py first):
 #   docker build -f deploy/Dockerfile.vps -t skin-analyser:cpu .
 # Or let GitHub Actions build it and pull ghcr.io/<owner>/skin-analyser:cpu on the VPS.
 
-FROM python:3.11-slim
+FROM python:3.11-slim@sha256:db20d8506e2f15b6db39b40b6015ca46bae855dec6dd326d462cfe79ae972893
 
 ENV PYTHONUNBUFFERED=1 \
     TORCH_HOME=/app/.cache/torch \
     HF_HOME=/app/.cache/hf \
     # production defaults; override in docker-compose / .env
     DOCS_ENABLED=0 \
-    UI_ENABLED=0 \
+    APP_ENV=production \
+    OMP_NUM_THREADS=4 \
+    MKL_NUM_THREADS=4 \
+    UI_ENABLED=1 \
     SCAN_DB_PATH=/data/scans.db \
     HISTORY_RETENTION_DAYS=365
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        libgl1 libglib2.0-0 git curl \
+# The headless OpenCV wheel needs neither desktop graphics nor curl/git. Keep
+# upstream base security fixes without adding their transitive runtime packages.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
-# CPU-only torch (far smaller than the CUDA build)
-RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
-# Single clean opencv-python-headless. Do NOT add mediapipe: on this image it drags in
-# opencv-contrib and corrupts cv2 (CascadeClassifier disappears).
-RUN pip install --no-cache-dir \
-        timm segmentation-models-pytorch "opencv-python-headless>=4.9,<4.12" pillow numpy \
-        fastapi "uvicorn[standard]" python-multipart
-RUN python -c "import cv2, os; assert hasattr(cv2, 'CascadeClassifier'); assert os.path.exists(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml'); print('cv2 OK', cv2.__version__)"
+# Install the reviewed Linux/Python 3.11 CPU lock, including transitive hashes.
+COPY requirements.lock /tmp/requirements.lock
+RUN pip install --no-cache-dir --require-hashes --extra-index-url https://download.pytorch.org/whl/cpu -r /tmp/requirements.lock
+RUN python -c "import cv2, os; assert hasattr(cv2, 'CascadeClassifier'); assert os.path.exists(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')"
 
 WORKDIR /app
 COPY serve/ ./serve/
 COPY models/yunet.onnx ./models/yunet.onnx
 # DINOv2 hub code cached at build so the container needs no internet at runtime
-RUN python -c "import torch; torch.hub.load('facebookresearch/dinov2','dinov2_vitb14',pretrained=False,verbose=False)" || true
+RUN python -c "import torch; torch.hub.load('facebookresearch/dinov2:7764ea0f912e53c92e82eb78a2a1631e92725fc8','dinov2_vitb14',pretrained=False,verbose=False,trust_repo=True)"
 COPY checkpoints/ ./checkpoints/
 
 # Non-root. /data is where the history DB lives; the volume is mounted over it.
 RUN useradd --create-home --uid 10001 app \
     && mkdir -p /data /app/.cache \
-    && chown -R app:app /app /data
+    && chown -R app:app /app/.cache /data \
+    && python -m pip uninstall -y pip
 USER app
 VOLUME ["/data"]
 
 EXPOSE 8000
-# start-period covers model loading (~15-60 s depending on CPU)
-HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:8000/health > /dev/null || exit 1
+# Allow slow CPU startup; public pages are served while the models load.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=240s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)" || exit 1
 
 # One worker: it owns the models and the FIFO queue. Scale by machine, not by worker.
 CMD ["uvicorn", "serve.api:app", "--host", "0.0.0.0", "--port", "8000", \

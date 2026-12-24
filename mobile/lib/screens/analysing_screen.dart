@@ -70,6 +70,10 @@ class _AnalysingScreenState extends State<AnalysingScreen> {
     });
     try {
       final submitted = await state.client.submitScan(widget.photo, subjectId: state.scanSubjectId, tags: state.pendingTags);
+      if (submitted.historyOff) {
+        // no copy was saved there, so Settings must not keep saying there is one
+        await state.setHistoryChoice(keepHistory: state.keepHistory, backupOnServer: false);
+      }
       if (!mounted) return;
       setState(() => _queue = submitted.queue);
       _sub = state.client.watchScan(submitted.scanId, every: widget.pollEvery).listen(

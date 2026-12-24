@@ -41,7 +41,7 @@ def main():
     total_in = total_out = 0
     for path in sorted(glob.glob(os.path.join(SRC, "*.pt"))):
         name = os.path.basename(path)
-        ckpt = torch.load(path, map_location="cpu", weights_only=False)
+        ckpt = torch.load(path, map_location="cpu", weights_only=True)
         sd = get_sd(ckpt)
         half = {
             k: (v.half() if torch.is_tensor(v) and v.is_floating_point() else v)

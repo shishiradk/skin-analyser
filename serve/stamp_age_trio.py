@@ -83,7 +83,7 @@ def main() -> None:
         src = ROOT / folder / SRC
         if not src.exists():
             print(f"skip {folder}/: no {SRC}"); continue
-        ck = torch.load(str(src), map_location="cpu", weights_only=False)
+        ck = torch.load(str(src), map_location="cpu", weights_only=True)
         sd = ck["model_state"] if isinstance(ck, dict) and "model_state" in ck else ck
         if half:
             sd = {k: (v.half() if torch.is_tensor(v) and v.is_floating_point() else v) for k, v in sd.items()}

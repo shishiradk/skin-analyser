@@ -270,7 +270,10 @@ def test_features_script_is_served(make_client):
     c = make_client()
     r = c.get("/ui/features.js")
     assert r.status_code == 200 and "skin:result" in r.text
-    assert '/ui/features.js' in c.get("/").text
+    assert '/ui/features.js' in c.get("/scan").text        # "/" is the public homepage
+    assert r.text.startswith('window.SKIN_FEATURES={"history": true};')
+    off = make_client({"SUBJECT_HISTORY_ENABLED": "0"}).get("/ui/features.js")
+    assert off.text.startswith('window.SKIN_FEATURES={"history": false};')
 
 
 def test_timing_is_reported_per_model(tmp_path, monkeypatch):

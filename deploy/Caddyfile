@@ -24,14 +24,14 @@
             read_timeout  120s
             write_timeout 120s
         }
-        health_uri      /health
+        header_up X-Forwarded-For {remote_host}
+        # Keep public pages available during model warmup; /health gates scans separately.
+        health_uri      /live
         health_interval 30s
-    }
-
-    log {
-        output file /data/access.log {
-            roll_size 20MiB
-            roll_keep 5
+        health_headers {
+            Host localhost
         }
     }
+
+    # App logs omit scan/subject identifiers; do not persist raw URL access logs.
 }

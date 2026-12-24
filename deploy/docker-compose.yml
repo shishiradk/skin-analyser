@@ -22,11 +22,26 @@ services:
     environment:
       SCAN_DB_PATH: /data/scans.db
       DOCS_ENABLED: "0"
-      UI_ENABLED: "0"
+      UI_ENABLED: "1"
+      APP_ENV: production
+      PUBLIC_SCANS: ${PUBLIC_SCANS:-0}
+      ALLOWED_HOSTS: ${DOMAIN:?Set DOMAIN to the production hostname},localhost,127.0.0.1
+      SUBJECT_HISTORY_ENABLED: "0"
+      MAX_QUEUE_MIB: ${MAX_QUEUE_MIB:-128}
+      MAX_QUEUE: ${MAX_QUEUE:-2}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-5}
     volumes:
       - skin-data:/data
     expose:
       - "8000"
+    init: true
+    stop_grace_period: 120s
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    networks: [backend]
     # One inference at a time on ~5 GB of resident weights; leave headroom for decode.
     deploy:
       resources:
@@ -36,20 +51,21 @@ services:
       driver: json-file
       options: { max-size: "20m", max-file: "5" }
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
       interval: 30s
       timeout: 5s
-      start_period: 90s
+      start_period: 240s
       retries: 3
 
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2-alpine@sha256:78bd35025c7ba85961dd149ae670315129954e77abe2383ac47c89106b35ade9
     restart: unless-stopped
     depends_on:
       api:
-        condition: service_healthy
+        condition: service_started
     environment:
-      DOMAIN: ${DOMAIN}
+      DOMAIN: ${DOMAIN:?Set DOMAIN to the production hostname}
+    networks: [backend, edge]
     ports:
       - "80:80"
       - "443:443"
@@ -63,3 +79,8 @@ volumes:
   skin-data:
   caddy-data:
   caddy-config:
+
+networks:
+  backend:
+    internal: true
+  edge: {}

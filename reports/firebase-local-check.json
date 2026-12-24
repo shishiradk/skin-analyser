@@ -1,0 +1,12 @@
+{
+  "local_site": "healthy",
+  "google_apple_buttons": "present, disabled until configured",
+  "unconfigured_token_exchange": "fails closed",
+  "password_registration_login_logout_deletion": "passed",
+  "customer_admin_access": "denied",
+  "temporary_qa_account": "deleted",
+  "firebase_project_configured": false,
+  "real_google_or_apple_login": "not verified; project credentials not supplied",
+  "runtime_image": "sha256:d73aebff7d982a90137eec87b9984f84b97c6701bf285c39b950cec269e05865",
+  "source": "latest working serve directory mounted read-only; account data volume preserved"
+}

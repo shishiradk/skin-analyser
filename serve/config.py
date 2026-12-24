@@ -13,6 +13,8 @@ runs and the public research Space.
 from __future__ import annotations
 
 import os
+import tempfile
+from pathlib import Path
 from typing import List
 
 
@@ -53,12 +55,12 @@ PRECHECK_RATE_PER_MINUTE = _int("PRECHECK_RATE_PER_MINUTE", 150)
 DOCS_ENABLED = os.environ.get("DOCS_ENABLED", "1") not in ("0", "false", "no")
 # Browser origins allowed to call the API. A native app is not a browser and is unaffected.
 # "*" is right for the research Space; a VPS serving a web frontend should list it.
-CORS_ORIGINS: List[str] = _list("CORS_ORIGINS") or ["*"]
+CORS_ORIGINS: List[str] = _list("CORS_ORIGINS") or ([] if os.environ.get("APP_ENV") == "production" else ["*"])
 # Serve the bundled test page at "/". Off on a VPS unless you want the public to use it.
 UI_ENABLED = os.environ.get("UI_ENABLED", "1") not in ("0", "false", "no")
 
 # --------------------------------------------------------------------------- storage
-DB_PATH = os.environ.get("SCAN_DB_PATH", "/tmp/skin_analyser_scans.db")
+DB_PATH = os.environ.get("SCAN_DB_PATH") or str(Path(tempfile.mkdtemp(prefix="skin-analyser-")) / "scans.db")
 # Score history older than this is deleted. Both app stores want a stated retention period;
 # this is it. 0 = keep forever (not recommended).
 HISTORY_RETENTION_DAYS = _int("HISTORY_RETENTION_DAYS", 365)
@@ -83,3 +85,36 @@ def summary() -> dict:
         "history_retention_days": HISTORY_RETENTION_DAYS,
         "inference_workers": INFERENCE_WORKERS,
     }
+
+# Public site has no user identity system. Keep subject data APIs disabled.
+SUBJECT_HISTORY_ENABLED = os.environ.get("SUBJECT_HISTORY_ENABLED", "0") == "1"
+
+# Explicit production mode rejects incomplete or accidentally open deployments.
+PRODUCTION = os.environ.get("APP_ENV", "development") == "production"
+BACKGROUND_MODEL_LOADING = os.environ.get(
+    "BACKGROUND_MODEL_LOADING", "1" if PRODUCTION else "0") not in ("0", "false", "no")
+SESSION_COOKIE_SECURE = os.environ.get('SESSION_COOKIE_SECURE', '1' if PRODUCTION else '0') != '0'
+MODEL_RELEASE = os.environ.get('MODEL_RELEASE', 'unversioned')[:100]
+PUBLIC_SCANS = os.environ.get("PUBLIC_SCANS", "0") == "1"
+ALLOWED_HOSTS = _list("ALLOWED_HOSTS")
+MAX_QUEUE_BYTES = max(1, _int("MAX_QUEUE_MIB", 128)) * 1024 * 1024
+REQUIRED_MODELS = {"skin_type", "acne_severity", "oily_seg", "age", "wrinkle"}
+
+
+def validate_production():
+    if not PRODUCTION:
+        return
+    if not AUTH_REQUIRED and not PUBLIC_SCANS:
+        raise RuntimeError("Production needs API_KEYS or explicit PUBLIC_SCANS=1.")
+    if any(len(key) < 32 or key.startswith("change-me") for key in API_KEYS):
+        raise RuntimeError("Production API keys must be strong random values of at least 32 characters.")
+    if SUBJECT_HISTORY_ENABLED:
+        raise RuntimeError("Public production subject history requires per-user authorization; keep it disabled.")
+    if not ALLOWED_HOSTS or "*" in ALLOWED_HOSTS:
+        raise RuntimeError("Set explicit ALLOWED_HOSTS for production.")
+    if not SESSION_COOKIE_SECURE and any(host not in ('localhost', '127.0.0.1', '[::1]') for host in ALLOWED_HOSTS):
+        raise RuntimeError('Public production accounts require Secure session cookies over HTTPS.')
+    if RATE_LIMIT_PER_MINUTE <= 0 or MAX_QUEUE <= 0:
+        raise RuntimeError("Production abuse limits must be positive.")
+    if DOCS_ENABLED:
+        raise RuntimeError("Disable development docs with DOCS_ENABLED=0 in production.")

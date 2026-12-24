@@ -110,7 +110,8 @@
   function hideGuide() { var g = $("guide"); if (g) g.classList.add("hidden"); var s = $("shoot"); if (s) s.classList.remove("ready"); }
 
   document.addEventListener("skin:camera-start", function (e) {
-    if (guide.dead) return;
+    /* The page has its own on-device guide: without the #guide overlay, send no frames. */
+    if (guide.dead || !$("guide")) return;
     guide.on = true; guide.video = e.detail.video;
     var g = $("guide"); if (g) g.classList.remove("hidden");
     setHint("Bring your face into the oval", "");
@@ -136,10 +137,12 @@
     }
     return id;
   }
-  function tracking() { return store("skin_track") === "1"; }
+  /* false when the server keeps no subject history (it then refuses scans with a subject_id) */
+  var historyOn = !(window.SKIN_FEATURES && window.SKIN_FEATURES.history === false);
+  function tracking() { return historyOn && store("skin_track") === "1"; }
 
   function renderTrackBox() {
-    var box = $("track-box"); if (!box) return;
+    var box = $("track-box"); if (!box || !historyOn) return;
     var on = tracking();
     box.innerHTML = '<div class="trk"><label><input type="checkbox" id="trk-on"' + (on ? " checked" : "") + '>' +
       '<span><b>Track my progress on this device</b><br><span class="tiny muted">Saves the scores (never the photo) ' +

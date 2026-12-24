@@ -1,5 +1,9 @@
 # Skin Analyser
 
+Production website setup and operations: [Production runbook](docs/PRODUCTION_RUNBOOK.md).
+Free Vercel testing with the real local backend: [Test deployment guide](docs/VERCEL_TEST_DEPLOYMENT.md).
+Release evidence and outstanding activation requirements: [Launch review](docs/LAUNCH_REVIEW.md).
+
 Multi-model deep-learning system for **facial skin analysis**. Upload a face photo and get
 back five analyses at once — acne severity, oily-region segmentation, skin type, age, and
 wrinkle severity — from five independently fine-tuned vision models, served as a single HTTP API.

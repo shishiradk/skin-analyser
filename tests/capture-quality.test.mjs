@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {assessCapture,pixelMetrics} from '../serve/assets/capture-quality.mjs';
+const face={boundingBox:{originX:320,originY:280,width:640,height:640},keypoints:[{x:.4,y:.38},{x:.6,y:.38},{x:.5,y:.48}]};
+const pixels={mean:125,clipped:0,imbalance:.05,sharpness:180};
+const assess=(faces=[face],p=pixels)=>assessCapture(faces,1280,1280,1280,1280,p);
+test('one centered, clear and evenly lit face passes',()=>assert.equal(assess().ready,true));
+test('no face and multiple faces can never enable capture',()=>{assert.equal(assess([]).ready,false);assert.equal(assess([face,face]).ready,false);});
+test('169 px face is rejected before shutter capture',()=>{const result=assess([{...face,boundingBox:{originX:550,originY:500,width:169,height:169}}]);assert.equal(result.ready,false);assert.match(result.message,/closer/);});
+test('large or edge-cropped face prompts backing away',()=>{const result=assess([{...face,boundingBox:{originX:20,originY:20,width:1100,height:1100}}]);assert.match(result.message,/farther/);});
+test('off-center framing asks for alignment',()=>{const result=assess([{...face,boundingBox:{...face.boundingBox,originX:100}}]);assert.match(result.message,/Center/);});
+test('tilt and side-facing landmarks prevent green status',()=>{for(const keypoints of [[{x:.4,y:.3},{x:.6,y:.4},{x:.5,y:.48}],[{x:.4,y:.38},{x:.6,y:.38},{x:.58,y:.48}]])assert.equal(assess([{...face,keypoints}]).ready,false);});
+test('dim, blown-out, uneven and blurry faces fail their live checks',()=>{for(const p of [{...pixels,mean:35},{...pixels,mean:230},{...pixels,clipped:.2},{...pixels,imbalance:.5},{...pixels,sharpness:2}])assert.equal(assess([face],p).ready,false);});
+test('pixel detail is evaluated on face pixels, not the background',()=>{const data=new Uint8ClampedArray(32*32*4).fill(120);for(let i=3;i<data.length;i+=4)data[i]=255;const m=pixelMetrics({data,width:32,height:32});assert.ok(Math.abs(m.mean-120)<1);assert.equal(m.sharpness,0);assert.equal(m.clipped,0);});
+test('detector downscaling preserves original face resolution',()=>{const f={boundingBox:{originX:160,originY:140,width:320,height:320},keypoints:face.keypoints};assert.equal(assessCapture([f],640,640,1280,1280,pixels).metrics.facePixels,640);});

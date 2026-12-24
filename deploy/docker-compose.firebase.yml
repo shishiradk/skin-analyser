@@ -1,0 +1,17 @@
+# Opt-in overlay: Firebase Admin needs outbound HTTPS. No API port is published.
+# docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.firebase.yml --env-file deploy/.env up -d --build
+services:
+  api:
+    networks: [backend, auth-egress]
+    environment:
+      FIREBASE_ADMIN_CREDENTIALS_FILE: /run/secrets/firebase-admin.json
+    secrets:
+      - source: firebase-admin
+        target: firebase-admin.json
+
+secrets:
+  firebase-admin:
+    file: ${FIREBASE_ADMIN_CREDENTIALS_HOST_FILE:?Set the absolute path to your server-only Firebase Admin credential file}
+
+networks:
+  auth-egress: {}

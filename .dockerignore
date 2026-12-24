@@ -3,9 +3,14 @@
 *
 !serve/
 !checkpoints/
+!models/
 !models/yunet.onnx
 
 # even within those, drop caches / unused files
 **/__pycache__/
 **/*.pyc
 checkpoints/acne_results.csv
+checkpoints/*.bak
+**/*.gortex.tmp-*
+
+!requirements.lock

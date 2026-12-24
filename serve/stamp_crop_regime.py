@@ -42,7 +42,7 @@ def main() -> int:
     p = Path(a.checkpoint)
     if not p.is_file():
         print(f"no such file: {p}"); return 2
-    ck = torch.load(str(p), map_location="cpu", weights_only=False)
+    ck = torch.load(str(p), map_location="cpu", weights_only=True)
     if not isinstance(ck, dict) or not any(k in ck for k in ("model_state", "model_state_dict", "state_dict")):
         print("checkpoint is a bare state dict with no metadata wrapper; wrap it as "
               "{'model_state': sd, ...} first"); return 2

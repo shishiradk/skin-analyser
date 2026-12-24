@@ -14,7 +14,10 @@ on:
   workflow_dispatch: {}   # lets you run it manually from the Actions tab
 
 jobs:
+  test:
+    uses: ./.github/workflows/test.yml
   build:
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: read

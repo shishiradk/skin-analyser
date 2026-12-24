@@ -45,13 +45,15 @@ _jobs: Dict[str, Dict[str, Any]] = {}
 
 
 # --------------------------------------------------------------------------- jobs
-def create_job(subject_id: Optional[str] = None, tags: Optional[List[str]] = None) -> str:
+def create_job(subject_id: Optional[str] = None, tags: Optional[List[str]] = None,
+               account_id: Optional[str] = None) -> str:
     jid = uuid.uuid4().hex
     with _lock:
         _evict_locked()
         _jobs[jid] = {
             "scan_id": jid,
             "subject_id": subject_id,
+            "account_id": account_id,
             # skin-diary tags from serve/progress.DIARY_TAGS (fixed vocabulary, no free text)
             "tags": list(tags or []),
             "status": "pending",
@@ -61,6 +63,21 @@ def create_job(subject_id: Optional[str] = None, tags: Optional[List[str]] = Non
             "error": None,
         }
     return jid
+
+
+def erase_account_jobs(account_id: str) -> None:
+    with _lock:
+        for jid in [key for key, value in _jobs.items() if value.get('account_id') == account_id]:
+            _jobs.pop(jid, None)
+
+
+def claim_account_job(jid: str, account_id: str) -> bool:
+    with _lock:
+        job = _jobs.get(jid)
+        if not job or job.get('account_id') not in (None, account_id):
+            return False
+        job['account_id'] = account_id
+        return True
 
 
 def _evict_locked() -> None:
@@ -81,13 +98,15 @@ def finish_job(jid: str, result: Dict[str, Any], raw: Optional[Dict[str, Any]] =
         j = _jobs.get(jid)
         if not j:
             return
-        j.update(status="ready", result=result, raw=raw, finished_at=time.time())
-    if j.get("subject_id"):
-        try:
-            _persist(j["subject_id"], jid, result, j.get("tags"))
-        except Exception as e:                      # history is best-effort, never fatal
-            with _lock:
+        # Publish readiness only after persistence finishes. Use the same lock as
+        # deletion so an in-flight completion cannot recreate erased history.
+        if j.get("subject_id"):
+            try:
+                _persist(j["subject_id"], jid, result, j.get("tags"))
+            except Exception as e:  # history is best-effort, never fatal
                 j["history_error"] = f"{type(e).__name__}: {e}"
+        j.update(status="ready", result=result, raw=raw, finished_at=time.time())
+
 
 
 def fail_job(jid: str, error: str) -> None:
@@ -100,6 +119,9 @@ def fail_job(jid: str, error: str) -> None:
 def get_job(jid: str) -> Optional[Dict[str, Any]]:
     with _lock:
         j = _jobs.get(jid)
+        if j and j.get("finished_at") and time.time() - j["finished_at"] > JOB_TTL_SECONDS:
+            _jobs.pop(jid, None)
+            return None
         return dict(j) if j else None
 
 
@@ -198,15 +220,13 @@ def delete_subject(subject_id: str) -> int:
     in-app way to delete user data; this is the server half of it. Also evicts any of the
     subject's jobs still sitting in memory so a poll after deletion cannot resurrect a score."""
     n = 0
-    try:
+    with _lock:
         with _conn() as c:
             n = c.execute("DELETE FROM scans WHERE subject_id=?", (subject_id,)).rowcount
-    except Exception:
-        pass
-    with _lock:
         for jid in [k for k, v in _jobs.items() if v.get("subject_id") == subject_id]:
             _jobs.pop(jid, None)
     return int(n or 0)
+
 
 
 def prune_history(retention_days: int = config.HISTORY_RETENTION_DAYS) -> int:
@@ -223,7 +243,7 @@ def prune_history(retention_days: int = config.HISTORY_RETENTION_DAYS) -> int:
 
 def _is_ephemeral_path(path: str) -> bool:
     p = path.replace("\\", "/").lower()
-    return p.startswith("/tmp/") or "/temp/" in p or p == ":memory:"
+    return p.startswith("/tmp/") or "/temp/" in p or p == ":memory:"  # nosec B108: classifies a path, never opens it
 
 
 def storage_info() -> Dict[str, Any]:

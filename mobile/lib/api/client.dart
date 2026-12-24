@@ -17,6 +17,8 @@ class ApiException implements Exception {
 
   bool get isAuth => statusCode == 401;
   bool get isBusy => statusCode == 429;
+  /// The server keeps no subject history and refuses scans that carry a subject_id.
+  bool get isHistoryOff => statusCode == 403 && message.startsWith('Subject history is disabled');
   bool get isExpired => statusCode == 404;
   bool get isUnavailable => statusCode == 503;
 
@@ -104,8 +106,9 @@ class SkinApiClient {
   /// GET /v2/queue: show "server is busy" before the person taps.
   Future<Json> queue() => _send(() => _http.get(_u('/v2/queue'), headers: _headers));
 
-  /// POST /v2/scans -> scan id and queue position.
-  Future<({String scanId, QueueInfo queue})> submitScan(
+  /// POST /v2/scans -> scan id and queue position. If the server keeps no history, the scan is
+  /// sent again without the subject id and [historyOff] is true: no server copy was made.
+  Future<({String scanId, QueueInfo queue, bool historyOff})> submitScan(
     Uint8List jpeg, {
     String? subjectId,
     List<String> tags = const [],
@@ -114,10 +117,18 @@ class SkinApiClient {
       if (subjectId != null && subjectId.isNotEmpty) 'subject_id': subjectId,
       if (tags.isNotEmpty) 'tags': tags.where(diaryTags.contains).join(','),
     };
-    final j = await _send(() => _multipart('/v2/scans', fields, jpeg, 'scan.jpg'));
+    Json j;
+    var historyOff = false;
+    try {
+      j = await _send(() => _multipart('/v2/scans', fields, jpeg, 'scan.jpg'));
+    } on ApiException catch (e) {
+      if (!e.isHistoryOff || !fields.containsKey('subject_id')) rethrow;
+      historyOff = true;
+      j = await _send(() => _multipart('/v2/scans', const {}, jpeg, 'scan.jpg'));
+    }
     final id = j['scan_id'];
     if (id is! String || id.isEmpty) throw ApiException(502, 'the server answered without a scan id');
-    return (scanId: id, queue: QueueInfo.fromJson(j['queue']));
+    return (scanId: id, queue: QueueInfo.fromJson(j['queue']), historyOff: historyOff);
   }
 
   /// GET /v2/scans/{id}. 404 means unknown or expired (30 minutes).

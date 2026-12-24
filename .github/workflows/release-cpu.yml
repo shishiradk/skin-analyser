@@ -1,0 +1,67 @@
+name: Verify CPU launch image
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch pinned public model weights
+        run: |
+          pip install huggingface_hub numpy
+          python serve/fetch_checkpoints_hf.py
+      - name: Build exact CPU release
+        id: build
+        run: docker build --pull -f deploy/Dockerfile.vps -t skin-analyser:release .
+      - name: Verify offline inference in the production image
+        run: |
+          mkdir -p reports
+          docker run --detach --name skin-release-check \
+            --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --memory 6g \
+            --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            -e PUBLIC_SCANS=1 -e ALLOWED_HOSTS=127.0.0.1 \
+            -e MAX_QUEUE=2 -e RATE_LIMIT_PER_MINUTE=5 \
+            skin-analyser:release
+          trap 'docker logs skin-release-check; docker rm -f -v skin-release-check' EXIT
+          timeout 360s bash -c 'until [ "$(docker inspect -f "{{.State.Health.Status}}" skin-release-check)" = healthy ]; do
+            [ "$(docker inspect -f "{{.State.Running}}" skin-release-check)" = true ] || exit 1
+            sleep 5
+          done'
+          docker exec skin-release-check python -m serve.production_check \
+            --base-url http://127.0.0.1:8000 \
+            --image serve/assets/images/hero-portrait-v2.webp \
+            --burst 1 --report /tmp/production-check.json
+          docker exec skin-release-check cat /tmp/production-check.json > reports/production-check-ci.json
+      - name: Block high and critical OS or library vulnerabilities
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          mkdir -p reports
+          # Checkpoint tensors are not dependency manifests; avoid scanning 800 MB of model binaries.
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/reports:/reports" aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb image --timeout 15m --skip-dirs /app/checkpoints --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format json --output /reports/container-audit-ci.json skin-analyser:release
+      - name: Check the pinned HTTPS proxy too
+        if: always()
+        run: |
+          mkdir -p reports
+          proxy_image="$(docker compose -f deploy/docker-compose.yml --env-file deploy/.env.example config --no-env-resolution --format json | jq -er '.services.caddy.image')"
+          docker pull "$proxy_image"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/reports:/reports" aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format json --output /reports/proxy-audit-ci.json "$proxy_image"
+      - name: Upload audit evidence even when promotion is blocked
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpu-release-verification
+          path: |
+            reports/*audit-ci.json
+            reports/production-check-ci.json

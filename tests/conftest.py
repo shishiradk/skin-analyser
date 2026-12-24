@@ -113,13 +113,17 @@ def make_client(tmp_path, monkeypatch):
     def _make(env: Optional[Dict[str, str]] = None, delay: float = 0.0):
         base = {
             "SCAN_DB_PATH": str(tmp_path / "scans.db"),
+            "SUBJECT_HISTORY_ENABLED": "1",
+            "APP_ENV": "development", "ALLOWED_HOSTS": "", "PUBLIC_SCANS": "0",
+            "BACKGROUND_MODEL_LOADING": "0",
+            "MODEL_RELEASE": "test-models-v1",
             "API_KEYS": "", "RATE_LIMIT_PER_MINUTE": "1000", "MAX_QUEUE": "30",
             "DOCS_ENABLED": "1", "UI_ENABLED": "1", "HISTORY_RETENTION_DAYS": "365",
         }
         base.update(env or {})
         for k, v in base.items():
             monkeypatch.setenv(k, v)
-        for m in ("serve.config", "serve.security", "serve.store", "serve.inference_queue", "serve.api"):
+        for m in ("serve.config", "serve.security", "serve.store", "serve.inference_queue", "serve.accounts", "serve.firebase_auth", "serve.dashboard_api", "serve.api"):
             if m in sys.modules:
                 importlib.reload(sys.modules[m])
             else:
