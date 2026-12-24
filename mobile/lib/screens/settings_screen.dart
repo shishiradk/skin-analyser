@@ -74,8 +74,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
     if (ok != true) return;
     try {
-      await s.deleteAllData();
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('All your data was deleted.')));
+      final notErased = await s.deleteAllData();
+      if (!mounted) return;
+      if (notErased != null) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Deleted from this phone'),
+            content: SelectableText('Score history is turned off on this server, so it did not process the delete request. '
+                'If your scores were backed up there earlier, ask the service to erase them and give this ID:\n\n$notErased'),
+            actions: [TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('OK'))],
+          ),
+        );
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('All your data was deleted.')));
     } on ApiException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
