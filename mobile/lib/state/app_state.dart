@@ -183,10 +183,18 @@ class AppState extends ChangeNotifier {
   Streak streak(DateTime now) => weeklyStreak(history, now);
 
   /// "Delete my data": erases the server copy (if any) and everything on the phone.
-  Future<void> deleteAllData() async {
+  /// A server with history off refuses the erase for good, so the phone copy still goes. The
+  /// subject id is then returned: it is the only handle on scores saved before history was off.
+  Future<String?> deleteAllData() async {
     final sid = subjectId;
+    String? notErasedOnServer;
     if (sid != null) {
-      await client.deleteSubject(sid); // throws on failure, so the phone copy stays until it works
+      try {
+        await client.deleteSubject(sid);
+      } on ApiException catch (e) {
+        if (!e.isHistoryOff) rethrow; // may work later, so the phone copy stays until it does
+        notErasedOnServer = sid;
+      }
     }
     history = [];
     lastResult = null;
@@ -200,6 +208,7 @@ class AppState extends ChangeNotifier {
     }
     await _prefs.setBool('backupOnServer', false);
     notifyListeners();
+    return notErasedOnServer;
   }
 }
 

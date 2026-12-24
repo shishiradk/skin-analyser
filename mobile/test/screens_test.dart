@@ -302,6 +302,43 @@ void main() {
     expect(s.subjectId, isNull);
   });
 
+  testWidgets('delete my data clears the phone when the server keeps no history', (t) async {
+    phone(t);
+    final s = await makeState(
+      prefs: {'onboarded': true},
+      handler: (req) async => jsonRes({'detail': 'Subject history is disabled. Use anonymous scans.'}, 403),
+    );
+    await s.setHistoryChoice(keepHistory: true, backupOnServer: true);
+    final sid = s.subjectId!;
+    await s.recordResult(readyResult());
+    await t.pumpWidget(wrap(s, const SettingsScreen()));
+    await scrollTo(t, find.text('Delete my data'));
+    await t.tap(find.text('Delete my data'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Delete'));
+    await settle(t, 5);
+    expect(s.history, isEmpty);
+    expect(s.lastResult, isNull);
+    expect(s.subjectId, isNull);
+    expect(s.backupOnServer, isFalse);
+    expect(find.text('Deleted from this phone'), findsOneWidget);
+    expect(find.textContaining(sid), findsOneWidget);
+    expect(find.text('All your data was deleted.'), findsNothing);
+  });
+
+  testWidgets('delete my data keeps the phone copy when the server fails', (t) async {
+    phone(t);
+    final s = await makeState(
+      prefs: {'onboarded': true},
+      handler: (req) async => jsonRes({'detail': 'down'}, 503),
+    );
+    await s.setHistoryChoice(keepHistory: true, backupOnServer: true);
+    await s.recordResult(readyResult());
+    await expectLater(s.deleteAllData(), throwsA(isA<ApiException>()));
+    expect(s.history, isNotEmpty);
+    expect(s.subjectId, isNotNull);
+  });
+
   testWidgets('the scan tab invites a first scan when there is no result', (t) async {
     phone(t);
     final s = await makeState(prefs: {'onboarded': true});
