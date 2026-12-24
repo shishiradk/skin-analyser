@@ -42,6 +42,8 @@ jobs:
         run: bandit -r serve -ll
       - name: Check public release dependency advisories
         run: |
-          pip-audit -r requirements.lock --disable-pip --no-deps
+          # pillow CVE-2026-137940 has no fixed release yet (13.0.0 is the latest). It is in
+          # ImageMath, which this code never uses. Remove the ignore once a fix is out.
+          pip-audit -r requirements.lock --disable-pip --no-deps --ignore-vuln CVE-2026-137940
           python -c "import pathlib,re; s=pathlib.Path('requirements.lock').read_text(); pathlib.Path('/tmp/audit-torch.txt').write_text('\n'.join(re.findall(r'^(?:torch|torchvision)==[^\s]+',s,re.M)).replace('+cpu','')+'\n')"
           pip-audit -r /tmp/audit-torch.txt --disable-pip --no-deps
