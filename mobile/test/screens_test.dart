@@ -137,6 +137,24 @@ void main() {
     expect(s.history.length, 1);
   });
 
+  testWidgets('the photo just taken shows while it is read and next to the result', (t) async {
+    phone(t);
+    final photo = tinyJpeg();
+    final shown = find.byWidgetPredicate((w) => w is Image && w.image is MemoryImage && (w.image as MemoryImage).bytes == photo);
+    final s = await makeState(prefs: {'onboarded': true}, handler: (req) async => jsonRes({'detail': 'bad key'}, 401));
+    await t.pumpWidget(wrap(s, AnalysingScreen(photo: photo)));
+    expect(shown, findsOneWidget);
+    await settle(t, 5);
+
+    // an older server sends no face-map layers; the photo must still show
+    final r = readyResultFrom((fixture('scan_ready')['result'] as Map<String, dynamic>)..remove('overlays'));
+    expect(r.overlays, isNull);
+    await s.recordResult(r, photo: photo);
+    await t.pumpWidget(wrap(s, ResultsScreen(result: r, onOpenTab: (_) {})));
+    expect(shown, findsOneWidget);
+    expect(find.byType(FaceIllustration), findsNothing);
+  });
+
   testWidgets('a 401 on submit explains the key and offers no retry', (t) async {
     phone(t);
     final s = await makeState(prefs: {'onboarded': true}, handler: (req) async => jsonRes({'detail': 'bad key'}, 401));

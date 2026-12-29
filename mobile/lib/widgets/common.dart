@@ -198,11 +198,19 @@ class FaceMapView extends StatelessWidget {
   Widget build(BuildContext context) {
     final o = overlays;
     if (photo == null || o == null || o.imageWidth <= 0 || o.imageHeight <= 0) {
+      final drawing = FaceIllustration(size: height * 0.8);
       return Container(
         height: height,
         decoration: BoxDecoration(color: SkinColors.surfaceMuted, borderRadius: BorderRadius.circular(SkinRadius.l)),
         alignment: Alignment.center,
-        child: FaceIllustration(size: height * 0.8),
+        clipBehavior: Clip.antiAlias,
+        // a server without overlays still gets the person's own photo, just with no layers
+        child: photo == null
+            ? drawing
+            : SizedBox.expand(
+                child: Image.memory(photo!,
+                    fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => Center(child: drawing)),
+              ),
       );
     }
     final layers = o.layers.where((l) => visibleLayers == null ? l.defaultOn : visibleLayers!.contains(l.id));

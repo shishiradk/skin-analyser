@@ -142,7 +142,16 @@ class _AnalysingScreenState extends State<AnalysingScreen> {
                 height: 180,
                 child: Stack(alignment: Alignment.center, children: [
                   Container(decoration: const BoxDecoration(shape: BoxShape.circle, color: SkinColors.primarySoft)),
-                  const FaceIllustration(size: 110),
+                  // the photo just taken, so it is clear which one is being read
+                  ClipOval(
+                    child: Image.memory(widget.photo,
+                        width: 164,
+                        height: 164,
+                        fit: BoxFit.cover,
+                        gaplessPlayback: true,
+                        semanticLabel: 'Your photo',
+                        errorBuilder: (_, _, _) => const Center(child: FaceIllustration(size: 110))),
+                  ),
                   if (_error == null)
                     const SizedBox.expand(child: CircularProgressIndicator(strokeWidth: 4, color: SkinColors.primary)),
                 ]),
