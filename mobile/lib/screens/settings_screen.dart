@@ -81,7 +81,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       final notErased = await s.deleteAllData();
       if (!mounted) return;
-      if (notErased != null) return _showNotErased('Deleted from this phone', notErased);
+      if (notErased != null) return await _showNotErased('Deleted from this phone', notErased);
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('All your data was deleted.')));
     } on ApiException catch (e) {
       if (mounted) {
@@ -132,7 +132,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       final notErased = await s.keepScoresOnlyOnPhone();
       if (!mounted) return;
-      if (notErased != null) return _showNotErased('New scores stay on this phone', notErased);
+      if (notErased != null) return await _showNotErased('New scores stay on this phone', notErased);
       messenger.showSnackBar(const SnackBar(content: Text('Your scores are now only on this phone.')));
     } on ApiException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('New scores stay on this phone, but the old ones are still on the server: ${e.friendly}')));
