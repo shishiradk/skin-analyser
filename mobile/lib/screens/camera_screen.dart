@@ -45,6 +45,12 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   bool _taking = false;
   bool _torch = false;
 
+  /// The camera was closed (or could not open) because the app left the foreground, so
+  /// resume must reopen it.
+  bool _closedInBackground = false;
+  bool _inForeground = true;
+  Future<void>? _closing;
+
   Precheck? _guide;
   String? _guideError;
   bool _precheckBusy = false;
@@ -67,13 +73,24 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
-    final c = _controller;
-    if (c == null || !c.value.isInitialized) return;
     if (s == AppLifecycleState.inactive) {
-      c.dispose();
-      _controller = null;
+      _inForeground = false;
+      final c = _controller; // null while still opening: _startCamera then closes it itself
+      if (c == null || !c.value.isInitialized) return;
+      _closedInBackground = true;
+      setState(() {
+        _controller = null;
+        _guide = null;
+        _readyStreak = 0;
+      });
+      _closing = c.dispose();
     } else if (s == AppLifecycleState.resumed) {
-      _startCamera(_cameraIndex);
+      _inForeground = true;
+      if (!_closedInBackground) return;
+      // Only when we closed it: the first permission dialog also pauses and resumes the app,
+      // while the camera is still starting.
+      _closedInBackground = false;
+      unawaited(_startCamera(_cameraIndex));
     }
   }
 
@@ -100,6 +117,9 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     final old = _controller;
     _controller = null;
     await old?.dispose();
+    await _closing;
+    _closing = null;
+    if (!mounted) return;
     final c = CameraController(
       _cameras[index],
       ResolutionPreset.high,
@@ -110,6 +130,13 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       await c.initialize();
       await c.startImageStream(_onFrame);
     } on CameraException catch (e) {
+      if (!_inForeground && e.code != 'CameraAccessDenied') {
+        // Android refuses the camera to a background app: try again on resume.
+        _cameraIndex = index;
+        _closedInBackground = true;
+        _closing = c.dispose();
+        return;
+      }
       if (mounted) {
         setState(() => _cameraError =
             e.code == 'CameraAccessDenied' ? 'Camera access is off. Allow it in the phone settings, or upload a photo.' : (e.description ?? e.code));
@@ -118,6 +145,13 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     }
     if (!mounted) {
       await c.dispose();
+      return;
+    }
+    if (!_inForeground) {
+      // The app left again while the camera was opening.
+      _cameraIndex = index;
+      _closedInBackground = true;
+      _closing = c.dispose();
       return;
     }
     setState(() {
@@ -185,7 +219,8 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not take the photo: ${e.description ?? e.code}')));
         setState(() => _taking = false);
-        await c.startImageStream(_onFrame);
+        // Not if the app went to the background meanwhile: that camera is already closed.
+        if (identical(_controller, c)) await c.startImageStream(_onFrame);
       }
     }
   }
