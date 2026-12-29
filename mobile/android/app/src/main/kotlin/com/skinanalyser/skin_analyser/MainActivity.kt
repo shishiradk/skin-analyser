@@ -16,6 +16,18 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         // Android drops every alarm when the app is force stopped, so set them again on opening.
         Reminders.scheduleAll(applicationContext)
+        // A photo can be left behind if the app was closed before it was read.
+        clearPhotoFiles()
+        // The Dart half is lib/camera/photo_file.dart.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "skin_analyser/photos")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "clear") {
+                    clearPhotoFiles()
+                    result.success(null)
+                } else {
+                    result.notImplemented()
+                }
+            }
         // The Dart half is lib/state/reminders.dart.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "skin_analyser/reminders")
             .setMethodCallHandler { call, result ->
@@ -37,6 +49,11 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /** The camera and the gallery picker leave their photos in the cache; nothing else is kept there. */
+    private fun clearPhotoFiles() {
+        cacheDir.listFiles()?.forEach { it.deleteRecursively() }
     }
 
     private fun requestNotifications(result: MethodChannel.Result) {

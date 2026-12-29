@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/client.dart';
 import '../api/models.dart';
 import '../camera/frame_convert.dart';
+import '../camera/photo_file.dart';
 import '../state/app_state.dart';
 import '../state/present.dart';
 import '../theme/skin_theme.dart';
@@ -212,7 +213,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     try {
       if (c.value.isStreamingImages) await c.stopImageStream();
       final shot = await c.takePicture();
-      final jpeg = await compute(preparePhoto, await shot.readAsBytes());
+      final jpeg = await compute(preparePhoto, await readAndDeletePhoto(shot.path));
       if (!mounted) return;
       _goAnalyse(jpeg);
     } on CameraException catch (e) {
@@ -228,7 +229,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   Future<void> _upload() async {
     final picked = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 2000, maxHeight: 2000, imageQuality: 92);
     if (picked == null) return;
-    final jpeg = await compute(preparePhoto, await picked.readAsBytes());
+    final jpeg = await compute(preparePhoto, await readAndDeletePhoto(picked.path));
     if (mounted) _goAnalyse(jpeg);
   }
 
