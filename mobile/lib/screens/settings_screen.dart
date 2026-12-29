@@ -65,8 +65,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Delete all your data?'),
         content: Text(s.subjectId == null
-            ? 'This removes every score, routine tick, reminder and the last result from this phone. It cannot be undone.'
-            : 'This erases your scores on the server and removes everything from this phone. It cannot be undone.'),
+            ? 'This removes every score, photo, routine tick, reminder and the last result from this phone. It cannot be undone.'
+            : 'This erases your scores on the server and removes everything from this phone, photos too. It cannot be undone.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
           TextButton(
@@ -81,18 +81,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       final notErased = await s.deleteAllData();
       if (!mounted) return;
-      if (notErased != null) {
-        await showDialog<void>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('Deleted from this phone'),
-            content: SelectableText('Score history is turned off on this server, so it did not process the delete request. '
-                'If your scores were backed up there earlier, ask the service to erase them and give this ID:\n\n$notErased'),
-            actions: [TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('OK'))],
-          ),
-        );
-        return;
-      }
+      if (notErased != null) return _showNotErased('Deleted from this phone', notErased);
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('All your data was deleted.')));
     } on ApiException catch (e) {
       if (mounted) {
@@ -100,6 +89,63 @@ class _SettingsScreenState extends State<SettingsScreen> {
             .showSnackBar(SnackBar(content: Text('Nothing was deleted: ${e.friendly}${e.requestId == null ? '' : ' (request ${e.requestId})'}')));
       }
     }
+  }
+
+  Future<void> _showNotErased(String title, String id) => showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(title),
+          content: SelectableText('Score history is turned off on this server, so it did not process the delete request. '
+              'If your scores were backed up there earlier, ask the service to erase them and give this ID:\n\n$id'),
+          actions: [TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('OK'))],
+        ),
+      );
+
+  Future<bool> _confirm(String title, String text, String action) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(title),
+          content: Text(text),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: SkinColors.alert),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(action),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
+  /// Turning the server copy off also erases what is there, so "only on this phone" is true.
+  Future<void> _setServerCopy(bool on) async {
+    final s = AppScope.read(context);
+    if (on) return s.setHistoryChoice(keepHistory: s.keepHistory, backupOnServer: true);
+    if (s.subjectId != null &&
+        !await _confirm('Keep scores only on this phone?', 'Your scores on our server will be deleted. The ones on this phone stay.', 'Delete from server')) {
+      return;
+    }
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final notErased = await s.keepScoresOnlyOnPhone();
+      if (!mounted) return;
+      if (notErased != null) return _showNotErased('New scores stay on this phone', notErased);
+      messenger.showSnackBar(const SnackBar(content: Text('Your scores are now only on this phone.')));
+    } on ApiException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('New scores stay on this phone, but the old ones are still on the server: ${e.friendly}')));
+    }
+  }
+
+  Future<void> _setKeepPhotos(bool on) async {
+    final s = AppScope.read(context);
+    final n = s.photos.days.length;
+    if (!on && n > 0 && !await _confirm('Delete your photos?', 'This deletes ${n == 1 ? 'the photo' : 'all $n photos'} kept on this phone. It cannot be undone.', 'Delete')) {
+      return;
+    }
+    await s.setKeepPhotos(on);
   }
 
   Future<void> _setReminders(ReminderSettings next) async {
@@ -167,7 +213,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _reminderDetail('Time', clock(r.weeklyAt), () => _pickTime(r.weeklyAt, (m) => r.copyWith(weeklyAt: m))),
       ],
       _reminderSwitch('Water, every 2 hours', r.waterOn, (v) => r.copyWith(waterOn: v),
-          note: 'A general habit reminder. It is not based on your scan.'),
+          note: 'Not based on your scan.'),
       if (r.waterOn) ...[
         _reminderDetail('From', hour(r.waterStart),
             () => _pickOne('From', [for (var h = 5; h <= r.waterEnd - 2; h++) h], hour, (h) => r.copyWith(waterStart: h))),
@@ -185,27 +231,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: ListView(padding: const EdgeInsets.fromLTRB(20, 12, 20, 24), children: [
           const BackHeader(title: 'Settings'),
           const SizedBox(height: 20),
-          const Text('Server', style: SkinText.label),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _url,
-            keyboardType: TextInputType.url,
-            autocorrect: false,
-            decoration: const InputDecoration(labelText: 'Server address', hintText: AppState.defaultBaseUrl),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _key,
-            autocorrect: false,
-            obscureText: true,
-            decoration: const InputDecoration(labelText: 'API key (leave empty if the server has none)'),
-          ),
-          const SizedBox(height: 10),
-          OutlinedButton(onPressed: _checking ? null : _saveAndCheck, child: Text(_checking ? 'Checking…' : 'Save and test connection')),
-          if (_health != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_health!, style: SkinText.caption)),
-          const SizedBox(height: 8),
-          const Text('The free server sleeps when idle, so the first scan can take up to a minute.', style: SkinText.caption),
-          const SizedBox(height: 24),
           const Text('Camera', style: SkinText.label),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -219,17 +244,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Keep my scores on this phone'),
-            subtitle: const Text('Needed for progress and streaks. Turning it off deletes the phone copy.'),
+            subtitle: const Text('For progress and streaks. Turning it off deletes them.'),
             value: s.keepHistory,
             onChanged: (v) => s.setHistoryChoice(keepHistory: v, backupOnServer: s.backupOnServer),
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Also keep a copy on the server'),
-            subtitle: const Text('Scores only, under a random id made on this phone.'),
+            title: const Text('Also save my scores on the server'),
+            subtitle: Text(s.backupOnServer && s.serverKeepsNone
+                ? 'This server is not saving scores right now, so they are only on this phone.'
+                : 'Scores only, never photos. Turning it off deletes them from the server.'),
             value: s.backupOnServer,
-            onChanged: (v) => s.setHistoryChoice(keepHistory: s.keepHistory, backupOnServer: v),
+            onChanged: _setServerCopy,
           ),
+          if (!s.backupOnServer && s.subjectId != null)
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: SkinColors.alert, minimumSize: const Size.fromHeight(44)),
+              onPressed: () => _setServerCopy(false),
+              child: const Text('Old scores are still on the server. Delete them'),
+            ),
+          if (s.photos.supported)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Keep one photo a day on this phone'),
+              subtitle: const Text('For before and after. Turning it off deletes them.'),
+              value: s.keepPhotos,
+              onChanged: _setKeepPhotos,
+            ),
           const SizedBox(height: 8),
           OutlinedButton(
             style: OutlinedButton.styleFrom(foregroundColor: SkinColors.alert, side: const BorderSide(color: SkinColors.alert)),
@@ -240,9 +281,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Policy'),
-            subtitle: const Text('Your photo, your data and how far to trust a result.'),
+            subtitle: const Text('Your photo, your data and how results work.'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PolicyScreen())),
+          ),
+          ExpansionTile(
+            title: const Text('Server'),
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(top: 8, bottom: 12),
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            shape: const Border(),
+            children: [
+              TextField(
+                controller: _url,
+                keyboardType: TextInputType.url,
+                autocorrect: false,
+                decoration: const InputDecoration(labelText: 'Server address', hintText: AppState.defaultBaseUrl),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _key,
+                autocorrect: false,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'API key (if the server has one)'),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton(onPressed: _checking ? null : _saveAndCheck, child: Text(_checking ? 'Checking…' : 'Save and test connection')),
+              if (_health != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_health!, style: SkinText.caption)),
+            ],
           ),
         ]),
       ),

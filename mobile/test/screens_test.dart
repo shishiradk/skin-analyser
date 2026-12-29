@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +21,7 @@ import 'package:skin_analyser/screens/results_screen.dart';
 import 'package:skin_analyser/screens/routine_screen.dart';
 import 'package:skin_analyser/screens/settings_screen.dart';
 import 'package:skin_analyser/state/app_state.dart';
+import 'package:skin_analyser/state/progress_photos.dart';
 import 'package:skin_analyser/theme/skin_theme.dart';
 import 'package:skin_analyser/widgets/common.dart';
 
@@ -33,11 +35,12 @@ http.Response jsonRes(Object body, [int status = 200]) =>
     http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json'});
 
 /// The policy counts as accepted unless a test says otherwise.
-Future<AppState> makeState({Map<String, Object> prefs = const {}, Handler? handler}) async {
+Future<AppState> makeState({Map<String, Object> prefs = const {}, Handler? handler, ProgressPhotos? photos}) async {
   SharedPreferences.setMockInitialValues({'acceptedPolicy': AppState.policyVersion, ...prefs});
   final p = await SharedPreferences.getInstance();
   requests.clear();
   return AppState(p,
+      photos: photos,
       clientFactory: (u, k) => SkinApiClient(
             baseUrl: u,
             apiKey: k,
@@ -136,6 +139,8 @@ void main() {
     await t.tap(find.text('Continue'));
     await t.pumpAndSettle();
     expect(find.text('Keep track of changes?'), findsOneWidget);
+    expect(s.backupOnServer, isTrue, reason: 'scores also go to the server unless the person says no');
+    expect(s.subjectId, isNull, reason: 'no id before the first scan is sent');
     await t.tap(find.text('Start my first scan'));
     await settle(t);
 
@@ -177,8 +182,8 @@ void main() {
     expect(find.text('Nothing needs extra care right now.'), findsOneWidget);
     await scrollTo(t, find.text('See my routine'));
     expect(find.text('See my routine'), findsOneWidget);
-    await scrollTo(t, find.textContaining('Research demo'));
-    expect(find.textContaining('Research demo'), findsOneWidget);
+    await scrollTo(t, find.textContaining('not medical advice'));
+    expect(find.textContaining('not medical advice'), findsOneWidget);
     expect(s.history.length, 1);
   });
 
@@ -295,8 +300,8 @@ void main() {
     }
     await t.pumpWidget(wrap(s, const ProgressScreen()));
     expect(find.text('Better since 6 Dec'), findsOneWidget);
-    expect(find.textContaining('likely real'), findsOneWidget);
-    expect(find.textContaining('Photo noise band (±8)'), findsOneWidget);
+    expect(find.text('Scan again next week to be sure.'), findsOneWidget);
+    expect(find.textContaining('Too small to count (±8)'), findsOneWidget);
     expect(find.text('Poor sleep · 1 week'), findsOneWidget);
     await t.ensureVisible(find.text('Age'));
     await t.pump();
@@ -348,8 +353,7 @@ void main() {
       prefs: {'onboarded': true},
       handler: (req) async => jsonRes({'subject_id': 'x', 'deleted': 1, 'status': 'erased'}),
     );
-    await s.setHistoryChoice(keepHistory: true, backupOnServer: true);
-    final sid = s.subjectId!;
+    final sid = (await s.subjectIdForScan())!;
     await s.recordResult(readyResult());
     await t.pumpWidget(wrap(s, const SettingsScreen()));
     await scrollTo(t, find.text('Delete my data'));
@@ -369,8 +373,7 @@ void main() {
       prefs: {'onboarded': true},
       handler: (req) async => jsonRes({'detail': 'Subject history is disabled. Use anonymous scans.'}, 403),
     );
-    await s.setHistoryChoice(keepHistory: true, backupOnServer: true);
-    final sid = s.subjectId!;
+    final sid = (await s.subjectIdForScan())!;
     await s.recordResult(readyResult());
     await t.pumpWidget(wrap(s, const SettingsScreen()));
     await scrollTo(t, find.text('Delete my data'));
@@ -393,7 +396,7 @@ void main() {
       prefs: {'onboarded': true},
       handler: (req) async => jsonRes({'detail': 'down'}, 503),
     );
-    await s.setHistoryChoice(keepHistory: true, backupOnServer: true);
+    await s.subjectIdForScan();
     await s.recordResult(readyResult());
     await expectLater(s.deleteAllData(), throwsA(isA<ApiException>()));
     expect(s.history, isNotEmpty);
@@ -406,5 +409,112 @@ void main() {
     await t.pumpWidget(wrap(s, ResultsTab(onOpenTab: (_) {})));
     expect(find.text('No scan yet'), findsOneWidget);
     expect(find.text('Start scan'), findsOneWidget);
+  });
+
+  testWidgets('scores go to the server by default; phone only stops that and erases the copy there', (t) async {
+    phone(t);
+    final s = await makeState(
+      prefs: {'onboarded': true},
+      handler: (req) async => jsonRes({'subject_id': 'x', 'deleted': 1, 'status': 'erased'}),
+    );
+    expect(s.backupOnServer, isTrue);
+    final sid = (await s.subjectIdForScan())!;
+    await s.scanAccepted(savedOnServer: true);
+    await s.recordResult(readyResult());
+    await t.pumpWidget(wrap(s, const SettingsScreen()));
+    await scrollTo(t, find.text('Also save my scores on the server'));
+    await t.tap(find.text('Also save my scores on the server'));
+    await t.pumpAndSettle();
+    expect(requests, isEmpty, reason: 'nothing is erased before the person confirms');
+    await t.tap(find.text('Delete from server'));
+    await settle(t, 5);
+    expect(requests, ['DELETE /v2/subjects/$sid']);
+    expect(s.backupOnServer, isFalse);
+    expect(await s.subjectIdForScan(), isNull, reason: 'the next scan is anonymous');
+    expect(s.history, isNotEmpty, reason: 'the scores on the phone stay');
+    expect(find.text('Your scores are now only on this phone.'), findsOneWidget);
+  });
+
+  testWidgets('phone only holds even when the server cannot be reached, and the erase can be tried again', (t) async {
+    phone(t);
+    var up = false;
+    final s = await makeState(
+      prefs: {'onboarded': true},
+      handler: (req) async => up ? jsonRes({'deleted': 1}) : jsonRes({'detail': 'down'}, 503),
+    );
+    await s.subjectIdForScan();
+    await s.scanAccepted(savedOnServer: true);
+    await expectLater(s.keepScoresOnlyOnPhone(), throwsA(isA<ApiException>()));
+    expect(await s.subjectIdForScan(), isNull);
+    await t.pumpWidget(wrap(s, const SettingsScreen()));
+    final again = find.text('Old scores are still on the server. Delete them');
+    await scrollTo(t, again);
+    up = true;
+    await t.tap(again);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Delete from server'));
+    await settle(t, 5);
+    expect(s.subjectId, isNull);
+    expect(again, findsNothing);
+  });
+
+  testWidgets('a server that keeps no scores leaves no id behind and Settings says so', (t) async {
+    phone(t);
+    final s = await makeState(prefs: {'onboarded': true});
+    await s.subjectIdForScan();
+    await s.scanAccepted(savedOnServer: false);
+    expect(s.subjectId, isNull);
+    expect(s.backupOnServer, isTrue, reason: 'the choice stays for a server that does keep them');
+    await t.pumpWidget(wrap(s, const SettingsScreen()));
+    await scrollTo(t, find.textContaining('This server is not saving scores right now'));
+    expect(await s.deleteAllData(), isNull);
+    expect(requests, isEmpty, reason: 'there is nothing on the server to erase');
+  });
+
+  testWidgets('someone who had the server copy off keeps it off', (t) async {
+    final s = await makeState(prefs: {'onboarded': true, 'backupOnServer': false});
+    expect(await s.subjectIdForScan(), isNull);
+  });
+
+  testWidgets('progress shows the first and the latest photo, and one can be deleted', (t) async {
+    phone(t);
+    final dir = Directory.systemTemp.createTempSync('progress_photos');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final photos = ProgressPhotos.inFolder(dir);
+    for (final d in [1, 8, 15]) {
+      photos.save(tinyJpeg(), DateTime(2026, 12, d, 9));
+    }
+    final s = await makeState(prefs: {'onboarded': true}, photos: photos);
+    await t.pumpWidget(wrap(s, const ProgressScreen()));
+    await scrollTo(t, find.text('Your photos'));
+    await t.drag(find.byType(ListView).first, const Offset(0, -200));
+    await t.pump();
+    expect(find.text('15 Dec'), findsOneWidget);
+    expect(find.text('1 Dec'), findsNWidgets(2), reason: 'the chosen day and its place in the strip');
+    await t.tap(find.text('8 Dec'));
+    await t.pump();
+    expect(find.text('8 Dec'), findsNWidgets(2));
+    await t.tap(find.bySemanticsLabel('Your photo from 15 Dec').first, warnIfMissed: false);
+    await t.pumpAndSettle();
+    expect(find.text('Before and after'), findsOneWidget);
+    await scrollTo(t, find.text('Delete the photo from 8 Dec'));
+    await t.tap(find.text('Delete the photo from 8 Dec'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Delete'));
+    await t.pumpAndSettle();
+    expect([for (final d in photos.days) d.at.day], [1, 15]);
+  });
+
+  testWidgets('turning photos off deletes them, and so does delete my data', (t) async {
+    final dir = Directory.systemTemp.createTempSync('progress_photos');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final photos = ProgressPhotos.inFolder(dir)..save(tinyJpeg(), DateTime(2026, 12, 1));
+    final s = await makeState(prefs: {'onboarded': true}, photos: photos);
+    await s.setKeepPhotos(false);
+    expect(dir.listSync(), isEmpty);
+    await s.setKeepPhotos(true);
+    photos.save(tinyJpeg(), DateTime(2026, 12, 2));
+    await s.deleteAllData();
+    expect(dir.listSync(), isEmpty);
   });
 }

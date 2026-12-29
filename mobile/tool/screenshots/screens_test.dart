@@ -5,6 +5,7 @@
 // PNGs land in tool/screenshots/out/ (git-ignored).
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show ImageByteFormat, PictureRecorder;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,10 +20,13 @@ import 'package:skin_analyser/screens/camera_screen.dart';
 import 'package:skin_analyser/screens/detail_screen.dart';
 import 'package:skin_analyser/screens/home_shell.dart';
 import 'package:skin_analyser/screens/ingredients_screen.dart';
+import 'package:skin_analyser/screens/photo_progress.dart';
 import 'package:skin_analyser/screens/policy_screen.dart';
 import 'package:skin_analyser/screens/profile_screen.dart';
+import 'package:skin_analyser/screens/settings_screen.dart';
 import 'package:skin_analyser/screens/welcome_screen.dart';
 import 'package:skin_analyser/state/app_state.dart';
+import 'package:skin_analyser/state/progress_photos.dart';
 import 'package:skin_analyser/theme/skin_theme.dart';
 
 Map<String, dynamic> fx(String n) => (jsonDecode(File('test/fixtures/$n.json').readAsStringSync()) as Map).cast();
@@ -45,12 +49,13 @@ void main() {
     await loadFont('MaterialIcons', ['$sdk/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf']);
   });
 
-  Future<void> setup(WidgetTester t) async {
+  Future<void> setup(WidgetTester t, {ProgressPhotos? photos}) async {
     t.view.physicalSize = const Size(390 * 2, 844 * 2);
     t.view.devicePixelRatio = 2;
     SharedPreferences.setMockInitialValues({'onboarded': true, 'acceptedPolicy': AppState.policyVersion});
     final p = await SharedPreferences.getInstance();
     state = AppState(p,
+        photos: photos,
         clientFactory: (u, k) => SkinApiClient(
             baseUrl: u,
             httpClient: MockClient((req) async => http.Response(
@@ -91,7 +96,7 @@ void main() {
     await setup(t);
     await shot(t, '02-about-you', const ProfileScreen(), act: () async {
       await t.tap(find.text('Acne'));
-      await t.tap(find.text('Oily shine'));
+      await t.tap(find.text('Oily areas'));
       await t.pump();
     });
   });
@@ -145,5 +150,36 @@ void main() {
   testWidgets('11 beta', (t) async {
     await setup(t);
     await shot(t, '11-beta', BetaScreen(result: state.lastResult!));
+  });
+  testWidgets('12 settings', (t) async {
+    await setup(t, photos: ProgressPhotos.inFolder(Directory.systemTemp.createTempSync('shots')));
+    await shot(t, '12-settings', const SettingsScreen());
+  });
+  testWidgets('13 photos', (t) async {
+    // plain colours stand in for a face
+    final photos = ProgressPhotos.inFolder(Directory.systemTemp.createTempSync('shots'));
+    for (final (i, c) in const [Color(0xFFC99A7B), Color(0xFFCFA489), Color(0xFFD6B09A), Color(0xFFDDBBA8)].indexed) {
+      final rec = PictureRecorder();
+      Canvas(rec)
+        ..drawColor(const Color(0xFFE9ECE8), BlendMode.src)
+        ..drawOval(const Rect.fromLTWH(60, 60, 180, 260), Paint()..color = c);
+      await t.runAsync(() async {
+        final im = await rec.endRecording().toImage(300, 400);
+        photos.save((await im.toByteData(format: ImageByteFormat.png))!.buffer.asUint8List(), DateTime(2026, 12, 1 + 7 * i, 9));
+      });
+    }
+    await setup(t, photos: photos);
+    // files are decoded in real time, which the test clock does not wait for
+    Future<void> realShot(String name, Widget home) async {
+      await t.runAsync(() async {
+        await t.pumpWidget(AppScope(state: state, child: MaterialApp(debugShowCheckedModeBanner: false, theme: skinTheme(), home: home)));
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      });
+      await t.pump();
+      await expectLater(find.byType(MaterialApp), matchesGoldenFile('out/$name.png'));
+    }
+
+    await realShot('13-photos', const Scaffold(body: SafeArea(child: Padding(padding: EdgeInsets.all(20), child: PhotoProgressCard()))));
+    await realShot('14-compare', PhotoCompareScreen(before: photos.days.first, after: photos.days.last));
   });
 }

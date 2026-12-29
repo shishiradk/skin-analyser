@@ -1,22 +1,29 @@
+import 'dart:async' show unawaited;
 import 'dart:convert';
+import 'dart:io' show FileSystemException;
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/client.dart';
 import '../api/models.dart';
 import 'history.dart';
+import 'progress_photos.dart';
 import 'reminders.dart';
 
-/// Everything the screens share. Persisted with shared_preferences; photos never are.
+/// Everything the screens share. Persisted with shared_preferences; the photo of the day is kept
+/// apart, in [photos].
 class AppState extends ChangeNotifier {
   AppState(
     this._prefs, {
     SkinApiClient Function(String baseUrl, String apiKey)? clientFactory,
     this.reminderChannel = const ReminderChannel(),
-  }) : _clientFactory = clientFactory ?? ((u, k) => SkinApiClient(baseUrl: u, apiKey: k)) {
+    ProgressPhotos? photos,
+  })  : _clientFactory = clientFactory ?? ((u, k) => SkinApiClient(baseUrl: u, apiKey: k)),
+        photos = photos ?? ProgressPhotos.none() {
     _load();
   }
 
@@ -26,13 +33,14 @@ class AppState extends ChangeNotifier {
   final SharedPreferences _prefs;
   final SkinApiClient Function(String baseUrl, String apiKey) _clientFactory;
   final ReminderChannel reminderChannel;
+  final ProgressPhotos photos;
 
   String baseUrl = defaultBaseUrl;
   String apiKey = '';
   bool onboarded = false;
 
   /// The policy text a person has to accept before anything else opens. Raise it to ask again.
-  static const policyVersion = 1;
+  static const policyVersion = 2;
   int _acceptedPolicy = 0;
   bool get policyAccepted => _acceptedPolicy >= policyVersion;
 
@@ -40,8 +48,20 @@ class AppState extends ChangeNotifier {
   List<String> focus = [];
   String? sunReaction;
   bool keepHistory = true;
-  bool backupOnServer = false;
+
+  /// Scores are also saved on the server unless the person turns that off (the policy says so).
+  bool backupOnServer = true;
+
+  /// The id those scores are saved under. Null means the server holds nothing for this phone.
   String? subjectId;
+  bool _subjectIdIsNew = false;
+
+  /// The server refused to keep the last scan's scores, so they are only on this phone.
+  bool serverKeepsNone = false;
+
+  /// One photo a day for before and after, only on this phone.
+  bool keepPhotos = true;
+  int _photoRound = 0;
   bool autoShoot = false;
   ReminderSettings reminders = const ReminderSettings();
 
@@ -70,7 +90,9 @@ class AppState extends ChangeNotifier {
     focus = p.getStringList('focus') ?? [];
     sunReaction = p.getString('sunReaction');
     keepHistory = p.getBool('keepHistory') ?? true;
-    backupOnServer = p.getBool('backupOnServer') ?? false;
+    backupOnServer = p.getBool('backupOnServer') ?? true;
+    serverKeepsNone = p.getBool('serverKeepsNone') ?? false;
+    keepPhotos = p.getBool('keepPhotos') ?? true;
     subjectId = p.getString('subjectId');
     autoShoot = p.getBool('autoShoot') ?? false;
     try {
@@ -115,10 +137,11 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> saveProfile({required List<String> focus, String? sunReaction, required bool keepHistory, required bool backupOnServer}) async {
+  Future<void> saveProfile({required List<String> focus, String? sunReaction, required bool keepHistory, required bool backupOnServer, bool? keepPhotos}) async {
     this.focus = focus;
     this.sunReaction = sunReaction;
     await setHistoryChoice(keepHistory: keepHistory, backupOnServer: backupOnServer, notify: false);
+    if (keepPhotos != null) await setKeepPhotos(keepPhotos);
     onboarded = true;
     await _prefs.setStringList('focus', focus);
     if (sunReaction != null) await _prefs.setString('sunReaction', sunReaction);
@@ -141,10 +164,6 @@ class AppState extends ChangeNotifier {
   Future<void> setHistoryChoice({required bool keepHistory, required bool backupOnServer, bool notify = true}) async {
     this.keepHistory = keepHistory;
     this.backupOnServer = backupOnServer;
-    if (backupOnServer && subjectId == null) {
-      subjectId = _newSubjectId();
-      await _prefs.setString('subjectId', subjectId!);
-    }
     if (!keepHistory) {
       history = [];
       await _prefs.remove('history');
@@ -160,8 +179,85 @@ class AppState extends ChangeNotifier {
     return List.generate(16, (_) => r.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
   }
 
-  /// subject_id to send with a scan, only when the person opted in to a server copy.
-  String? get scanSubjectId => backupOnServer ? subjectId : null;
+  /// subject_id to send with a scan, made on the first one; null when the person wants no
+  /// server copy. Call [scanAccepted] once the server has answered.
+  Future<String?> subjectIdForScan() async {
+    if (!backupOnServer) return null;
+    if (subjectId == null) {
+      subjectId = _newSubjectId();
+      _subjectIdIsNew = true;
+      await _prefs.setString('subjectId', subjectId!);
+    }
+    return subjectId;
+  }
+
+  /// A server with history off keeps nothing, so an id it never accepted is forgotten.
+  Future<void> scanAccepted({required bool savedOnServer}) async {
+    if (!savedOnServer && _subjectIdIsNew) {
+      subjectId = null;
+      await _prefs.remove('subjectId');
+    }
+    _subjectIdIsNew = false;
+    serverKeepsNone = backupOnServer && !savedOnServer;
+    await _prefs.setBool('serverKeepsNone', serverKeepsNone);
+    notifyListeners();
+  }
+
+  /// "Only on this phone": later scans are not saved on the server, and the copy there is erased.
+  /// Saving stops first, so it holds even when the erase fails; the id is then kept to try again.
+  /// Returns the id if the server refuses the erase for good (see [deleteAllData]).
+  Future<String?> keepScoresOnlyOnPhone() async {
+    backupOnServer = false;
+    serverKeepsNone = false;
+    await _prefs.setBool('backupOnServer', false);
+    await _prefs.setBool('serverKeepsNone', false);
+    notifyListeners();
+    final notErased = await _eraseServerCopy();
+    subjectId = null;
+    await _prefs.remove('subjectId');
+    notifyListeners();
+    return notErased;
+  }
+
+  Future<String?> _eraseServerCopy() async {
+    final sid = subjectId;
+    if (sid == null) return null;
+    try {
+      await client.deleteSubject(sid);
+      return null;
+    } on ApiException catch (e) {
+      if (!e.isHistoryOff) rethrow; // may work later
+      return sid;
+    }
+  }
+
+  /// Turning it off deletes the photos already kept.
+  Future<void> setKeepPhotos(bool keep) async {
+    keepPhotos = keep;
+    if (!keep) {
+      _photoRound++;
+      photos.deleteAll();
+    }
+    await _prefs.setBool('keepPhotos', keep);
+    notifyListeners();
+  }
+
+  void deletePhoto(DayPhoto photo) {
+    photos.delete(photo);
+    notifyListeners();
+  }
+
+  Future<void> _keepDayPhoto(Uint8List photo, DateTime at) async {
+    final round = _photoRound;
+    try {
+      final small = await compute(progressPhotoSize, photo);
+      if (!keepPhotos || round != _photoRound) return; // turned off or deleted meanwhile
+      photos.save(small, at);
+      notifyListeners();
+    } on FileSystemException {
+      return; // no room: the result still counts, only today's photo is missing
+    }
+  }
 
   void setPendingTags(List<String> tags) {
     pendingTags = tags;
@@ -178,6 +274,9 @@ class AppState extends ChangeNotifier {
     if (keepHistory && r.faceDetected) {
       history = [...history, LocalScan.fromResult(r, at: when, tags: tags)];
       await _prefs.setString('history', jsonEncode([for (final s in history) s.toJson()]));
+    }
+    if (photo != null && keepPhotos && photos.supported && r.faceDetected && r.quality.usable) {
+      unawaited(_keepDayPhoto(photo, when));
     }
     // Keep the latest result (without the face-map PNGs) so routine and home survive a restart.
     final slim = Map<String, dynamic>.from(r.raw)..remove('overlays');
@@ -230,16 +329,9 @@ class AppState extends ChangeNotifier {
   /// A server with history off refuses the erase for good, so the phone copy still goes. The
   /// subject id is then returned: it is the only handle on scores saved before history was off.
   Future<String?> deleteAllData() async {
-    final sid = subjectId;
-    String? notErasedOnServer;
-    if (sid != null) {
-      try {
-        await client.deleteSubject(sid);
-      } on ApiException catch (e) {
-        if (!e.isHistoryOff) rethrow; // may work later, so the phone copy stays until it does
-        notErasedOnServer = sid;
-      }
-    }
+    final notErasedOnServer = await _eraseServerCopy(); // if this throws, the phone copy stays too
+    _photoRound++;
+    photos.deleteAll();
     history = [];
     lastResult = null;
     lastResultAt = null;

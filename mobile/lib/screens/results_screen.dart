@@ -129,7 +129,7 @@ class ResultsScreen extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                       child: Row(children: [
                         Expanded(
-                          child: Text('Beta checks: ${[...beta.map((b) => b.name.toLowerCase()), ...result.abstained.keys.map((k) => k.replaceAll('_', ' '))].join(', ')}',
+                          child: Text('Beta checks: ${[...beta.map((b) => b.name.toLowerCase()), ...result.abstained.keys.map((k) => metricName(k).toLowerCase())].join(', ')}',
                               style: SkinText.label.copyWith(color: SkinColors.betaInk)),
                         ),
                         const Icon(Icons.chevron_right, color: SkinColors.betaInk),
@@ -146,7 +146,7 @@ class ResultsScreen extends StatelessWidget {
           child: Text(result.recommendations.ok ? 'See my routine' : 'Retake photo'),
         ),
         const SizedBox(height: 16),
-        DisclaimerNote(result.disclaimer),
+        const DisclaimerNote(),
       ]),
     );
   }
@@ -198,7 +198,7 @@ class _QualityBanner extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('This photo is not reliable enough', style: SkinText.label.copyWith(color: SkinColors.careInk)),
           const SizedBox(height: 4),
-          Text('Scores are shown but may be off, and no routine was built from them.',
+          Text('Scores may be off, so no routine was built.',
               style: SkinText.caption.copyWith(color: SkinColors.careInk)),
           for (final h in quality.failedHints)
             Padding(

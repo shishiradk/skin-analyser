@@ -125,11 +125,11 @@ class HomeScreen extends StatelessWidget {
 /// A tip drawn from the routine, so it never invents advice the server did not give.
 String weeklyTip(AppState s) {
   final rec = s.lastResult?.recommendations;
-  if (rec == null || !rec.ok) return 'Scan once a week, in the same spot and light, so changes are easier to trust.';
+  if (rec == null || !rec.ok) return 'Scan in the same spot and light each time.';
   for (final st in rec.pm) {
     if (st.when != null && st.id != 'spf') return '${st.name}: ${st.when}. Mild dryness in the first week is common; keep the moisturiser.';
   }
-  return 'Sunscreen every morning is the step with the strongest evidence. Keep it last in your morning routine.';
+  return 'Put sunscreen on last, every morning.';
 }
 
 class _MetricTile extends StatelessWidget {

@@ -25,7 +25,7 @@ class AnalysingScreen extends StatefulWidget {
 const analysisSteps = [
   'Photo quality checked',
   'Face found and lined up',
-  'Acne and skin type',
+  'Breakouts',
   'Lines and oily areas',
   'Visible age and skin tone',
   'Building your routine',
@@ -69,11 +69,8 @@ class _AnalysingScreenState extends State<AnalysingScreen> {
       _stage = 0;
     });
     try {
-      final submitted = await state.client.submitScan(widget.photo, subjectId: state.scanSubjectId, tags: state.pendingTags);
-      if (submitted.historyOff) {
-        // no copy was saved there, so Settings must not keep saying there is one
-        await state.setHistoryChoice(keepHistory: state.keepHistory, backupOnServer: false);
-      }
+      final submitted = await state.client.submitScan(widget.photo, subjectId: await state.subjectIdForScan(), tags: state.pendingTags);
+      await state.scanAccepted(savedOnServer: state.backupOnServer && !submitted.historyOff);
       if (!mounted) return;
       setState(() => _queue = submitted.queue);
       _sub = state.client.watchScan(submitted.scanId, every: widget.pollEvery).listen(
@@ -124,7 +121,7 @@ class _AnalysingScreenState extends State<AnalysingScreen> {
   String _queueText() {
     final q = _queue;
     if (q == null) return 'Uploading your photo…';
-    if (q.running || q.ahead == 0) return 'About 8 seconds. Your photo is deleted when this ends.';
+    if (q.running || q.ahead == 0) return 'About 8 seconds.';
     final eta = q.etaSeconds == null ? '' : ', about ${q.etaSeconds!.round()} s';
     return '${q.ahead} ahead of you$eta. Keep this screen open.';
   }

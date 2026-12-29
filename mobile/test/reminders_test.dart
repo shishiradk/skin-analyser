@@ -47,7 +47,7 @@ void main() {
     for (final title in ['Morning routine', 'Night routine', 'Weekly scan', 'Water, every 2 hours']) {
       expect(isOn(t, title), isFalse, reason: title);
     }
-    expect(find.text('A general habit reminder. It is not based on your scan.'), findsOneWidget);
+    expect(find.text('Not based on your scan.'), findsOneWidget);
     expect(find.text('Time'), findsNothing);
     expect(calls, isEmpty);
   });

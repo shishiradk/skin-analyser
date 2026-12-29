@@ -8,6 +8,7 @@ import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 class MainActivity : FlutterActivity() {
     private var permissionResult: MethodChannel.Result? = null
@@ -18,14 +19,21 @@ class MainActivity : FlutterActivity() {
         Reminders.scheduleAll(applicationContext)
         // A photo can be left behind if the app was closed before it was read.
         clearPhotoFiles()
-        // The Dart half is lib/camera/photo_file.dart.
+        // The Dart halves are lib/camera/photo_file.dart and lib/state/progress_photos.dart.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "skin_analyser/photos")
             .setMethodCallHandler { call, result ->
-                if (call.method == "clear") {
-                    clearPhotoFiles()
-                    result.success(null)
-                } else {
-                    result.notImplemented()
+                when (call.method) {
+                    "clear" -> {
+                        clearPhotoFiles()
+                        result.success(null)
+                    }
+                    // Android never puts this folder in a backup.
+                    "folder" -> {
+                        val folder = File(noBackupFilesDir, "progress_photos")
+                        folder.mkdirs()
+                        result.success(folder.path)
+                    }
+                    else -> result.notImplemented()
                 }
             }
         // The Dart half is lib/state/reminders.dart.

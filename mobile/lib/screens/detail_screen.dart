@@ -8,7 +8,7 @@ import '../theme/skin_theme.dart';
 import '../widgets/common.dart';
 
 /// Face-map layer sources per metric (API.md `overlays`): only the two segmentation models
-/// have a location. Breakouts and skin type are whole-face grades.
+/// have a location. Breakouts are a whole-face grade.
 Set<String> layersFor(ScanResult r, Metric m) {
   final o = r.overlays;
   if (o == null) return {};
@@ -34,7 +34,8 @@ class DetailScreen extends StatelessWidget {
     final layers = layersFor(result, metric);
     final layer = result.overlays?.layers.where((l) => layers.contains(l.id)).firstOrNull;
     final helps = result.recommendations.forMetric(metric.id);
-    final notUsed = result.recommendations.notUsed.where((n) => n.startsWith('${metric.id}:')).toList();
+    final note = _note(metric, s.history);
+    final notUsed = result.recommendations.notUsed.any((n) => n.startsWith('${metric.id}:'));
 
     return Scaffold(
       body: SafeArea(
@@ -59,9 +60,11 @@ class DetailScreen extends StatelessWidget {
           ]),
           const SizedBox(height: 10),
           ..._scale(metric),
-          const SizedBox(height: 12),
-          Text(_explain(metric, s.history), style: SkinText.body.copyWith(color: const Color(0xFF2E3B36))),
-          if (helps.isNotEmpty || notUsed.isNotEmpty) ...[
+          if (note != null) ...[
+            const SizedBox(height: 12),
+            Text(note, style: SkinText.body.copyWith(color: const Color(0xFF2E3B36))),
+          ],
+          if (helps.isNotEmpty || notUsed) ...[
             const SizedBox(height: 12),
             SkinCard(
               radius: SkinRadius.m,
@@ -77,10 +80,10 @@ class DetailScreen extends StatelessWidget {
                       Text(evidenceLabel(h.evidence), style: SkinText.label.copyWith(fontSize: 14, color: SkinColors.primaryInk)),
                     ]),
                   ),
-                for (final n in notUsed)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: Text('Not used for your routine: ${n.substring(n.indexOf(':') + 1).trim()}', style: SkinText.caption),
+                if (notUsed)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 10),
+                    child: Text('Not used for your routine: the reading was not sure enough.', style: SkinText.caption),
                   ),
                 if (metric.id == 'acne' && helps.isNotEmpty)
                   const Padding(padding: EdgeInsets.only(top: 8), child: Text('Give it 4 to 6 weeks before judging.', style: SkinText.caption)),
@@ -135,37 +138,24 @@ class DetailScreen extends StatelessWidget {
         return [
           Text('Likely between ${(m.value! - m.uncertainty!).round()} and ${(m.value! + m.uncertainty!).round()}.', style: SkinText.caption),
         ];
-      case MetricType.scalar when m.raw['range_degrees'] is List:
-        final r = (m.raw['range_degrees'] as List).whereType<num>().toList();
-        return [
-          if (r.length == 2) Text('ITA ${r[0].round()}° to ${r[1].round()}° across cheeks and chin.', style: SkinText.caption),
-        ];
       default:
         return const [];
     }
   }
 
-  String _explain(Metric m, List<LocalScan> history) {
-    final t = trend(history, m.id);
-    final change = t.sincePrevious;
-    final base = switch (m.type) {
-      MetricType.region => 'The T-zone is where skin tends to be oilier. This maps the area; it does not measure oil or shine.',
-      MetricType.classification => 'Your skin type decides which cleanser and moisturiser the routine suggests.',
-      MetricType.scalar when m.unit == 'years' => 'How old the skin looks in this photo, with the model\'s honest error range.',
-      MetricType.scalar => 'A description of colour in this photo. Light and camera move it a lot.',
-      _ => m.lowConfidence
-          ? 'The model was not sure on this photo. A retake in even light may settle it.'
-          : 'Read from this photo only, on the scale shown above.',
-    };
-    if (change == null) return base;
-    final since = switch (change.verdict) {
-      Verdict.withinNoise => 'Same as your last scan, inside photo-to-photo noise.',
-      Verdict.better => 'Better than your last scan, by more than photo noise.',
-      Verdict.worse => 'Higher than your last scan, by more than photo noise.',
-      Verdict.higher => 'Higher than your last scan.',
-      Verdict.lower => 'Lower than your last scan.',
-    };
-    return '$base $since';
+  /// Only what the person can act on: an unsure reading, and the change since the last scan.
+  String? _note(Metric m, List<LocalScan> history) {
+    final parts = [
+      if (m.lowConfidence) 'Not sure about this one. A new photo in even light may help.',
+      ?switch (trend(history, m.id).sincePrevious?.verdict) {
+        Verdict.withinNoise => 'About the same as your last scan.',
+        Verdict.better => 'Better than your last scan.',
+        Verdict.worse || Verdict.higher => 'Higher than your last scan.',
+        Verdict.lower => 'Lower than your last scan.',
+        null => null,
+      },
+    ];
+    return parts.isEmpty ? null : parts.join(' ');
   }
 }
 
@@ -193,7 +183,7 @@ class _FaceMapScreenState extends State<FaceMapScreen> {
           FaceMapView(photo: s.lastPhoto, overlays: widget.result.overlays, visibleLayers: _on, height: 420),
           const SizedBox(height: 12),
           if (s.lastPhoto == null)
-            const Text('The photo is not kept after a scan, so the map shows on the photo only right after scanning.', style: SkinText.caption),
+            const Text('The map shows on your photo only right after a scan.', style: SkinText.caption),
           for (final l in layers)
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -232,8 +222,6 @@ class BetaScreen extends StatelessWidget {
                 ]),
                 const SizedBox(height: 6),
                 Text(r.value, style: SkinText.bodyL),
-                if (r.metric.value != null && r.metric.unit != null)
-                  Text('${r.metric.value!.toStringAsFixed(1)} ${r.metric.unit}', style: SkinText.caption),
               ]),
             ),
             const SizedBox(height: 10),
@@ -244,7 +232,7 @@ class BetaScreen extends StatelessWidget {
               child: Row(children: [
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(capitalise(e.key.replaceAll('_', ' ')), style: SkinText.label),
+                    Text(metricName(e.key), style: SkinText.label),
                     const SizedBox(height: 4),
                     Text('Not measured on this photo: ${e.value}', style: SkinText.caption),
                   ]),

@@ -41,8 +41,12 @@ laptop's address. Android blocks plain `http://` in release builds; debug builds
 | Settings: test connection, delete my data | `GET /health`, `DELETE /v2/subjects/{id}` |
 
 Progress and the weekly streak use history kept on the phone (scores only, never photos),
-because the free Space forgets history on restart. A server copy is sent only if the person
-turns it on; it is stored under a random id made on the phone.
+because the free Space forgets history on restart. Scores are also saved on the server by
+default, under a random id made on the phone, if the server has `SUBJECT_HISTORY_ENABLED=1`.
+"Also save my scores on the server" in Settings turns that off and erases the copy there.
+
+One photo a day is kept for before and after (`lib/state/progress_photos.dart`), on the phone
+only: in the app's no-backup folder, never in the gallery or on the server. Android only so far.
 
 ## Design rules carried into the code
 

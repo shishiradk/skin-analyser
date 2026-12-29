@@ -44,7 +44,7 @@ class _RoutineScreenState extends State<RoutineScreen> {
         const Text("Today's routine", style: SkinText.titleL),
         const SizedBox(height: 6),
         Text(
-          at == null ? 'Take a scan to build your routine' : 'Built from your ${DateFormat('d MMM').format(at)} scan · ingredients, no brands',
+          at == null ? 'Take a scan to build your routine' : 'From your ${DateFormat('d MMM').format(at)} scan',
           style: SkinText.caption.copyWith(fontSize: 14),
         ),
         const SizedBox(height: 16),
@@ -61,7 +61,7 @@ class _RoutineScreenState extends State<RoutineScreen> {
                 Text(
                   streak.nextDue == null
                       ? 'Scan once a week to start a streak'
-                      : 'Next scan ${DateFormat('EEEE').format(streak.nextDue!)} · ${streak.repairsLeftThisMonth} repair left this month',
+                      : 'Next scan ${DateFormat('EEEE').format(streak.nextDue!)}',
                   style: SkinText.caption.copyWith(color: SkinColors.nightTextSoft),
                 ),
               ]),
@@ -117,12 +117,16 @@ class _RoutineScreenState extends State<RoutineScreen> {
     );
   }
 
-  /// "For oily skin type · moderate evidence", from the matching ingredient pick.
+  /// "For breakouts · moderate evidence", from the matching ingredient pick.
   static String _why(RoutineStep st, Recommendations rec) {
     final pick = rec.pickFor(st.id);
     final parts = <String>[
       if (st.when != null) capitalise(st.when!),
-      if (pick?.because != null && !pick!.because!.startsWith('everyone')) 'For ${pick.because}',
+      ?switch (pick?.fromMetric) {
+        'acne' => 'For breakouts',
+        'wrinkle' => 'For lines',
+        _ => null,
+      },
       if (pick?.evidence != null && pick!.evidence != 'supportive') evidenceLabel(pick.evidence).toLowerCase(),
     ];
     return parts.join(' · ');
@@ -185,8 +189,6 @@ class _EmptyRoutine extends StatelessWidget {
   Widget build(BuildContext context) => SkinCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(retake ? 'The last photo was not clear enough to suggest anything.' : 'No routine yet.', style: SkinText.label),
-          const SizedBox(height: 6),
-          const Text('A routine is built from a scan with a good photo.', style: SkinText.body),
           const SizedBox(height: 12),
           FilledButton(onPressed: () => openCamera(context), child: Text(retake ? 'Retake photo' : 'Start scan')),
         ]),

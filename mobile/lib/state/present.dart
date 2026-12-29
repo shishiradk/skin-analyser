@@ -6,16 +6,19 @@ import '../theme/skin_theme.dart';
 String capitalise(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 
 /// Rule-based metrics come back with name == id; give them a readable name.
-String displayName(Metric m) {
-  if (m.name.isNotEmpty && m.name != m.id) return m.name;
+String displayName(Metric m) =>
+    m.name.isNotEmpty && m.name != m.id && m.id != 't_zone' ? m.name : metricName(m.id);
+
+String metricName(String id) {
   const names = {
+    't_zone': 'T-zone', // the server calls it "T-zone / facial regions"
     'skin_tone': 'Skin tone',
-    'under_eye_darkness': 'Under-eye darkness',
+    'under_eye_darkness': 'Dark circles',
     'dark_spots': 'Dark spots',
     'redness': 'Redness',
     'pores': 'Pores',
   };
-  return names[m.id] ?? capitalise(m.id.replaceAll('_', ' '));
+  return names[id] ?? capitalise(id.replaceAll('_', ' '));
 }
 
 class ResultRow {
@@ -90,7 +93,7 @@ ResultRow? presentMetric(Metric m) {
         metric: m,
         name: name,
         // Geometry, not oiliness (API.md `t_zone`): never banded as a problem.
-        value: p == null ? 'Mapped' : 'T-zone, ${p.round()}%',
+        value: p == null ? 'Mapped' : '${p.round()}% of your face',
         band: SkinBand.info,
       );
     case MetricType.beta:
@@ -106,8 +109,12 @@ ResultRow? presentMetric(Metric m) {
   }
 }
 
+/// Not shown even when a server still sends them. Skin type was right on 36.5% of 584 photos the
+/// model had never seen, no better than guessing (docs/03-skin-type.md).
+const withheldMetrics = {'skin_type'};
+
 List<ResultRow> mainRows(ScanResult r, {List<String> focus = const []}) {
-  final rows = [for (final m in r.mainMetrics) ?presentMetric(m)];
+  final rows = [for (final m in r.mainMetrics) if (!withheldMetrics.contains(m.id)) ?presentMetric(m)];
   if (focus.isEmpty) return rows;
   // The "about you" answers only reorder results; every scan still runs all checks.
   int rank(ResultRow row) {

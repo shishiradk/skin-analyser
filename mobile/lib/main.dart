@@ -5,12 +5,13 @@ import 'screens/home_shell.dart';
 import 'screens/policy_screen.dart';
 import 'screens/welcome_screen.dart';
 import 'state/app_state.dart';
+import 'state/progress_photos.dart';
 import 'theme/skin_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
-  runApp(SkinAnalyserApp(state: AppState(prefs)));
+  runApp(SkinAnalyserApp(state: AppState(prefs, photos: await ProgressPhotos.open())));
 }
 
 class SkinAnalyserApp extends StatelessWidget {

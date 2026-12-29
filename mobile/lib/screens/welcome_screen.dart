@@ -27,7 +27,7 @@ class WelcomeScreen extends StatelessWidget {
                 style: SkinText.titleL.copyWith(fontSize: 34, height: 1.08, color: SkinColors.nightText)),
             const SizedBox(height: 14),
             Text(
-              'One selfie, six checks, and a routine made of ingredients, not brands. Your photo is deleted after each scan.',
+              'One selfie, five checks and a simple routine.',
               style: SkinText.body.copyWith(fontSize: 16, color: SkinColors.nightTextSoft),
             ),
             const SizedBox(height: 24),

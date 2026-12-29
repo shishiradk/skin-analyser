@@ -24,7 +24,7 @@ class _Concern {
 class _ProfileScreenState extends State<ProfileScreen> {
   static const concerns = [
     _Concern('Acne', 'acne'),
-    _Concern('Oily shine', 'skin_type'),
+    _Concern('Oily areas', 't_zone'),
     _Concern('Fine lines', 'wrinkle'),
     _Concern('Dark spots', 'dark_spots', beta: true),
     _Concern('Redness', 'redness', beta: true),
@@ -35,7 +35,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final Set<String> _focus = {};
   String? _sun;
   bool _keepHistory = true;
-  bool _backup = false;
+  bool _backup = true;
+  bool _keepPhotos = true;
 
   @override
   void initState() {
@@ -45,6 +46,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _sun = s.sunReaction;
     _keepHistory = s.keepHistory;
     _backup = s.backupOnServer;
+    _keepPhotos = s.keepPhotos;
   }
 
   Future<void> _finish({bool skip = false}) async {
@@ -58,6 +60,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       sunReaction: _sun,
       keepHistory: _keepHistory,
       backupOnServer: _backup,
+      keepPhotos: _keepPhotos,
     );
     if (!mounted) return;
     // _Root now shows the shell; drop this route and open the camera on top.
@@ -116,7 +119,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         const SizedBox(height: 24),
         const Text('What would you like help with?', style: SkinText.titleL),
         const SizedBox(height: 8),
-        const Text('Pick any. This only orders your results; every scan still runs all checks.', style: SkinText.body),
+        const Text('Pick any. They come first in your results.', style: SkinText.body),
         const SizedBox(height: 20),
         Wrap(spacing: 10, runSpacing: 10, children: [
           for (final c in concerns)
@@ -132,7 +135,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         const SizedBox(height: 24),
         const Text('How does sun affect your skin?', style: SkinText.titleL),
         const SizedBox(height: 8),
-        const Text('Used to word sunscreen advice. It is not sent to the server.', style: SkinText.body),
+        const Text('For sunscreen advice.', style: SkinText.body),
         const SizedBox(height: 16),
         for (final a in sunAnswers) ...[
           _OptionTile(label: a, selected: _sun == a, onTap: () => setState(() => _sun = a)),
@@ -144,7 +147,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         const SizedBox(height: 24),
         const Text('Keep track of changes?', style: SkinText.titleL),
         const SizedBox(height: 8),
-        const Text('Scores only. Photos are never stored, on the phone or the server.', style: SkinText.body),
+        const Text('You can change this any time in Settings.', style: SkinText.body),
         const SizedBox(height: 16),
         _OptionTile(
           label: 'Keep my scores on this phone',
@@ -153,12 +156,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
         const SizedBox(height: 10),
         _OptionTile(
-          label: 'Also keep a copy on the server',
+          label: 'Also save my scores on the server',
           selected: _backup,
           onTap: () => setState(() => _backup = !_backup),
         ),
-        const SizedBox(height: 10),
-        const Text('You can delete everything any time in Settings.', style: SkinText.caption),
+        if (AppScope.read(context).photos.supported) ...[
+          const SizedBox(height: 10),
+          _OptionTile(
+            label: 'Keep one photo a day on this phone',
+            selected: _keepPhotos,
+            onTap: () => setState(() => _keepPhotos = !_keepPhotos),
+          ),
+        ],
       ]);
 }
 

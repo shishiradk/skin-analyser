@@ -12,10 +12,9 @@ void main() {
     expect(rows['acne']!.value, 'Clear');
     expect(rows['acne']!.band, SkinBand.fine);
     expect(rows['acne']!.caption, 'Breakouts · 82% sure');
-    expect(rows['skin_type']!.value, 'Oily');
-    expect(rows['skin_type']!.band, SkinBand.info);
+    expect(rows.containsKey('skin_type'), isFalse, reason: 'not reliable enough to show, even if a server sends it');
     expect(rows['age']!.value, matches(RegExp(r'^27 ± \d+ years$')));
-    expect(rows['t_zone']!.value, 'T-zone, 18%');
+    expect(rows['t_zone']!.value, '18% of your face');
     expect(rows['t_zone']!.band, SkinBand.info, reason: 'T-zone is geometry, not oiliness');
     expect(rows['skin_tone']!.name, 'Skin tone');
     expect(rows['skin_tone']!.value, 'Intermediate');
@@ -43,8 +42,8 @@ void main() {
 
   test('focus answers reorder rows but keep all of them', () {
     final r = readyResult();
-    final ids = mainRows(r, focus: ['wrinkle', 'skin_type']).map((x) => x.metric.id).toList();
-    expect(ids.take(2), ['wrinkle', 'skin_type']);
+    final ids = mainRows(r, focus: ['wrinkle', 't_zone']).map((x) => x.metric.id).toList();
+    expect(ids.take(2), ['wrinkle', 't_zone']);
     expect(ids.length, mainRows(r).length);
   });
 

@@ -249,14 +249,13 @@ class FaceMapView extends StatelessWidget {
   }
 }
 
-/// Disclaimer the API asks every results screen to show.
+/// The one line the results screen keeps (API.md asks for it); the policy has the full text.
 class DisclaimerNote extends StatelessWidget {
-  const DisclaimerNote(this.text, {super.key});
-  final String? text;
+  const DisclaimerNote({super.key});
 
   @override
   Widget build(BuildContext context) => Text(
-        text ?? 'Research demo. Not a medical device and not medical advice.',
+        'An estimate from one photo, not medical advice.',
         style: SkinText.caption.copyWith(fontSize: 12),
       );
 }

@@ -76,15 +76,6 @@ class _IngredientsScreenState extends State<IngredientsScreen> {
                 child: _busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Check'),
               ),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton(
-                style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Reading a label photo is not built yet. Type or paste the list for now.'))),
-                child: const Text('Photo of label'),
-              ),
-            ),
           ]),
           if (_error != null) ...[
             const SizedBox(height: 12),
@@ -117,7 +108,7 @@ class _IngredientsScreenState extends State<IngredientsScreen> {
             ),
             const SizedBox(height: 10),
             Text(
-              '${r.scanUsed ? 'Checked against your last scan and current routine. ' : 'Not matched to a scan. '}Not a safety test or allergy check.',
+              '${r.scanUsed ? '' : 'Not matched to a scan. '}Not an allergy test.',
               style: SkinText.caption.copyWith(fontSize: 12),
             ),
           ],

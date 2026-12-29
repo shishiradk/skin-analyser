@@ -7,6 +7,7 @@ import '../state/present.dart';
 import '../theme/skin_theme.dart';
 import '../widgets/common.dart';
 import 'home_shell.dart';
+import 'photo_progress.dart';
 import 'settings_screen.dart';
 
 /// Design: AppProgress. Trend per metric from the phone's own history, with the photo
@@ -36,13 +37,11 @@ String trendHeadline(MetricTrend t) {
   };
 }
 
-String trendNote(MetricTrend t) {
-  final c = t.sinceFirst;
-  if (c == null) return 'Changes are compared with photo-to-photo noise before they count.';
-  return c.verdict == Verdict.withinNoise
-      ? 'Inside photo-to-photo noise, so this may just be the photo.'
-      : 'Bigger than photo-to-photo noise, so this is likely real.';
-}
+String? trendNote(MetricTrend t) => switch (t.sinceFirst?.verdict) {
+      null => null,
+      Verdict.withinNoise => 'Too small a change to count. It may just be the photo.',
+      _ => 'Scan again next week to be sure.',
+    };
 
 class _ProgressScreenState extends State<ProgressScreen> {
   String _metric = 'acne';
@@ -73,7 +72,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               const Text('History is off', style: SkinText.titleM),
               const SizedBox(height: 6),
-              const Text('Turn on "Keep my scores on this phone" to see changes over time. Photos are never kept.', style: SkinText.body),
+              const Text('Turn on "Keep my scores on this phone" to see changes over time.', style: SkinText.body),
               const SizedBox(height: 12),
               OutlinedButton(
                 onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen())),
@@ -85,8 +84,10 @@ class _ProgressScreenState extends State<ProgressScreen> {
           SkinCard(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(trendHeadline(t), style: SkinText.titleM),
-              const SizedBox(height: 6),
-              Text(trendNote(t), style: SkinText.body.copyWith(fontSize: 14)),
+              if (trendNote(t) case final note?) ...[
+                const SizedBox(height: 6),
+                Text(note, style: SkinText.body.copyWith(fontSize: 14)),
+              ],
               const SizedBox(height: 12),
               if (t.points.isEmpty)
                 Padding(
@@ -107,7 +108,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
               const SizedBox(height: 6),
               Wrap(spacing: 14, runSpacing: 6, children: [
                 _legend(Container(width: 14, height: 10, decoration: BoxDecoration(color: SkinColors.primarySoft, borderRadius: BorderRadius.circular(2))),
-                    'Photo noise band${t.noiseBand == null ? '' : ' (±${t.noiseBand!.toStringAsFixed(0)})'}'),
+                    'Too small to count${t.noiseBand == null ? '' : ' (±${t.noiseBand!.toStringAsFixed(0)})'}'),
                 if (excluded > 0)
                   _legend(
                     Container(
@@ -115,11 +116,15 @@ class _ProgressScreenState extends State<ProgressScreen> {
                       height: 10,
                       decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: const Color(0xFF8A9590), width: 2)),
                     ),
-                    'Left out: photo quality low ($excluded)',
+                    'Unclear photo, not counted ($excluded)',
                   ),
               ]),
             ]),
           ),
+        if (s.photos.supported && s.keepPhotos) ...[
+          const SizedBox(height: 12),
+          const PhotoProgressCard(),
+        ],
         const SizedBox(height: 18),
         const Text('Diary tags you added', style: SkinText.label),
         const SizedBox(height: 10),
@@ -138,10 +143,6 @@ class _ProgressScreenState extends State<ProgressScreen> {
                 child: Text('${tagLabel(e.key)} · ${e.value} ${e.value == 1 ? 'week' : 'weeks'}', style: SkinText.caption.copyWith(color: SkinColors.ink)),
               ),
           ]),
-        const SizedBox(height: 10),
-        const Text('Tags are counted, never turned into causes. Delete all history any time in Settings.', style: SkinText.caption),
-        const SizedBox(height: 6),
-        const Text('Noise bands are placeholders until repeat photos are measured.', style: SkinText.caption),
       ]),
     );
   }

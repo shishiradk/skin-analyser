@@ -15,7 +15,7 @@ we would like to claim.
 
 | | |
 |---|---|
-| **The photo** | Captured on the phone, sent over HTTPS, decoded in memory, analysed, **discarded**. Never written to disk, never logged, never used to train anything. |
+| **The photo** | Captured on the phone, sent over HTTPS, decoded in memory, analysed, **discarded**. The server never writes it to disk, logs it or trains on it. The app keeps one photo a day **on the phone only** for before and after (inside the app, not in the gallery, not in Android backup); Settings turns that off and deletes them. |
 | **Identity** | None. No face recognition, no matching one photo to another, no matching a face to a person. The server cannot tell two scans are the same human unless the app sends the same `subject_id`. |
 | **Scores** | Returned to the app. If the app sends a `subject_id`, the derived scores (grade, label, age estimate, percentages — **not** the image, **not** probability vectors) are stored under that id. |
 | **Retention** | `HISTORY_RETENTION_DAYS` — default **365 days**, then pruned. Reported in `/health` and in every export. |

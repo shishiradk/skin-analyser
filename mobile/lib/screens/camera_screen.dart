@@ -262,8 +262,6 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('Anything different this week?', style: SkinText.titleM),
-            const SizedBox(height: 6),
-            const Text('Tags are counted next to your scores, never turned into causes.', style: SkinText.caption),
             const SizedBox(height: 14),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final t in SkinApiClient.diaryTags)
@@ -340,9 +338,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
                 ]),
               const SizedBox(height: 16),
               Text(
-                state.autoShoot
-                    ? 'Shutter fills in when every check is green. It shoots for you.'
-                    : 'Shutter fills in when every check is green.',
+                state.autoShoot ? 'It takes the photo when every check is green.' : 'Take the photo when every check is green.',
                 textAlign: TextAlign.center,
                 style: SkinText.caption.copyWith(color: SkinColors.nightTextSoft),
               ),
