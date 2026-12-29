@@ -46,7 +46,8 @@ def main():
                 job = response.json()
                 if job["status"] == "ready":
                     result = job["result"]
-                    assert len(result["metrics"]) == 5
+                    # rule-based metrics come and go with the photo; the trained ones must be there
+                    assert {"acne", "wrinkle", "age", "t_zone"} <= {m["id"] for m in result["metrics"]}
                     assert result.get("face_detected") is True, "No face detected in the smoke-test image"
                     completed.append({"seconds_from_burst": round(time.perf_counter() - started, 2),
                                       "face_detected": result.get("face_detected"),

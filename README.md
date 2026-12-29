@@ -5,8 +5,10 @@ Free Vercel testing with the real local backend: [Test deployment guide](docs/VE
 Release evidence and outstanding activation requirements: [Launch review](docs/LAUNCH_REVIEW.md).
 
 Multi-model deep-learning system for **facial skin analysis**. Upload a face photo and get
-back five analyses at once — acne severity, oily-region segmentation, skin type, age, and
-wrinkle severity — from five independently fine-tuned vision models, served as a single HTTP API.
+back four analyses at once — acne severity, oily-region segmentation, age, and wrinkle
+severity — from independently fine-tuned vision models, served as a single HTTP API. A fifth
+model, skin type, is trained but switched off because it failed on photos it had never seen; the
+suggested routine asks three optional questions about your skin instead.
 
 > **Not a medical device.** All outputs are research-grade approximations, not clinical diagnoses.
 
@@ -24,9 +26,9 @@ curl -F "file=@face.jpg" https://shishir11-skin-analyser-api.hf.space/analyze
 
 | # | Model | Architecture | Output | Result (validation) |
 |--:|-------|-------------|--------|---------------------|
-| 1 | **Acne severity** | DINOv2 ViT-B/14 + MLP | grade 0–3 | **83.5%** exact · **100%** within-1 grade |
+| 1 | **Acne severity** | DINOv2 ViT-B/14 + MLP | grade 0–3 | **83.5%** exact · **100%** within-1 grade on its own dataset. On 145 ordinary photos it caught strong acne but missed most mild acne ([details](docs/01-acne-severity.md)) |
 | 2 | **Oily regions** | U-Net++ / EfficientNet-B4 | 3-class pixel mask | **mIoU 0.932** |
-| 3 | **Skin type** | DINOv2 ViT-B/14 + MLP | oily / dry / normal | **90.95%** accuracy |
+| 3 | **Skin type** | DINOv2 ViT-B/14 + MLP | oily / dry / normal | **Switched off.** 36.5% on 584 unseen photos, no better than guessing. The earlier 90.95% was measured mostly on copies of training photos ([details](docs/03-skin-type.md)) |
 | 4 | **Age** | VOLO-d1, ordinal (soft-label), trained on the serving crop | age in years | **MAE 4.15 y** under serving conditions (v3) |
 | 5 | **Wrinkles** | U-Net++ / EfficientNet-B4 **segmentation** @1024px | pixel mask → severity 0–3 | **Dice 0.632** on human-annotated masks · 95.5% within-1 severity |
 
@@ -43,7 +45,7 @@ their models, built here with the reasoning shown instead of hidden:
 | **Live capture guidance** (`POST /v2/precheck`) | One hint at a time on the camera preview; the same checks as the final quality gate, so preview and result cannot disagree. Head tilt is measured from landmarks, head turn estimated. |
 | **Routine and ingredients** (`result.recommendations`) | Ingredient-first, no brands. Every step says which score triggered it and the ingredient's evidence level; unsure metrics are not used; irritating pairs go on alternate nights; severe acne gets "see a dermatologist", not stronger actives. |
 | **Progress tracking** (`GET /v2/subjects/{id}/progress`) | Bad photos are left out of trends, and every change is compared with a photo-to-photo noise band, so a different window does not read as improvement. Optional diary tags are counted, never turned into causes. No photo is ever stored. |
-| **Ingredient check** (`POST /v2/ingredients/check`) | Checks a product label against *your* scan and the routine you already use. |
+| **Ingredient check** (`POST /v2/ingredients/check`) | Checks a product label against *your* scan, your answers to the skin questions and the routine you already use. |
 | **Report** | A downloadable HTML report with no photo in it. |
 | **Calibration** (`eval/calibrate.py`) | Temperature scaling for the classifiers, stamped into the checkpoint and disclosed in every result. |
 | **Repeatability** (`eval/repeatability.py`) | Measures the photo-to-photo spread and ICC that vendors advertise, and feeds the progress noise band. |
@@ -54,7 +56,6 @@ circles, hydration and skin tone. See `GET /v2/metrics` and ROADMAP.md.
 ### Example response (`POST /analyze`)
 ```json
 {
-  "skin_type":    {"label": "oily",     "confidence": 0.67, "probabilities": {…}},
   "acne":         {"label": "mild",     "grade": 0,          "probabilities": {…}},
   "wrinkle":      {"label": "moderate", "severity_class": 2, "probabilities": {…}},
   "age":          {"predicted_age": 24.3, "mae_years": 4.4},
@@ -72,7 +73,7 @@ circles, hydration and skin tone. See `GET /v2/metrics` and ROADMAP.md.
    (multipart 'file')    │      │                                       │
                          │      ▼                                       │
                          │  SkinAnalyzer (serve/analyzer.py)            │
-                         │      ├── DINOv2 ViT-B/14   → skin type       │
+                         │      ├── DINOv2 ViT-B/14   → skin type (off) │
                          │      ├── DINOv2 ViT-B/14   → acne severity   │
                          │      ├── U-Net++ EffNet-B4 → oily regions    │
                          │      ├── VOLO-d1 (MiVOLO)  → age             │

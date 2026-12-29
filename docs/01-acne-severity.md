@@ -2,7 +2,8 @@
 
 > **File:** [`notebooks/01-acne-severity-classification-dinov2.ipynb`](../notebooks/01-acne-severity-classification-dinov2.ipynb)
 > **Produces:** `acne_severity_dinov2_final.pt` → served as the **`acne`** model.
-> **Result:** **83.45% exact** accuracy, **100% within-1 grade**, grade-MAE **0.166** (target was >0.80 exact).
+> **Result:** **83.45% exact** accuracy, **100% within-1 grade**, grade-MAE **0.166** (target was >0.80 exact),
+> all on ACNE04's own photos. On ordinary photos it catches strong acne and misses mild acne: see §5.
 > **v2 experiment** ([`01-acne-severity-v2-balanced.ipynb`](../notebooks/01-acne-severity-v2-balanced.ipynb)) tied exactly and was **not** deployed — see §4.
 
 ---
@@ -18,7 +19,8 @@ there is no acne-specific pretrained detector to start from.
 So we **reframed the problem**. Instead of *"where is every lesion?"* (hard) we ask
 *"how severe is the acne overall?"* (a 4-class image-level grade, 0–3). That is a far
 easier learning target, it is what a user actually cares about, and it reuses the exact
-recipe that got our skin-type classifier to 91% (Notebook 03).
+recipe as our skin-type classifier (Notebook 03; its 91% was later found to be inflated by
+duplicate photos, see the correction there).
 
 **Interview line:** *"When detection plateaued at 0.27 mAP, I changed the task framing
 from localization to image-level ordinal classification — same data, a tractable target —
@@ -181,7 +183,66 @@ oversampling, threshold tuning) and points the next unit of effort at data colle
 
 ---
 
-## 5. Likely interview questions
+## 5. On ordinary photos: it misses mild acne (2026-12-30)
+
+The 83.45% comes from ACNE04's own validation photos. We also ran the live model on 145 killa92 photos
+that it had never seen, mostly front-facing, each graded 0-5 for acne by one person.
+
+| What the live score has to tell apart | AUC (0.50 = guessing) |
+|---|---|
+| Any acne from none | 0.50 (0.41-0.60) |
+| Grade 2 or more from the rest | 0.49 (0.37-0.61) |
+| Grade 3 or more from the rest (11 people) | 0.69 (0.45-0.89) |
+| Grade 4 or more from the rest (4 people) | 0.98 (0.95-1.00) |
+
+So it catches strong acne and does not see a few pimples. The scan calls a score under 25 "clear":
+26 of the 30 people with grade 2 and 5 of the 7 with grade 3 got that word. The code is fine; the same
+code follows ACNE04's own grades closely.
+
+**Why.** The training photos are not like a phone photo.
+- They are taken from the side in a clinic, and every face has acne. There is no front view and no
+  clear skin.
+- 71% of the "very severe" photos are small web pictures, against 3-5% of the two lowest grades. The
+  model can use a small, soft picture as a sign of bad acne.
+
+**What helps: look for pimples instead of grading the whole face.** ACNE04 also has a box round every
+pimple. We taught a small model on top of a frozen image model whether a 16-pixel patch of the face
+holds a pimple, using ACNE04 only, and used the average over the face as the score.
+
+| Trained on ACNE04, tested on the 145 photos | Spearman rho with the human grade | Grade 2+ AUC |
+|---|---|---|
+| Live model, whole face | 0.03 (-0.14-0.21) | 0.49 |
+| NVIDIA C-RADIOv3-B, whole face | 0.05 (-0.12-0.23) | 0.55 |
+| NVIDIA C-RADIOv3-B, pimple patches | **0.37 (0.22-0.51)** | 0.73 |
+| DINOv2-B (the size we run now), pimple patches | **0.40 (0.25-0.53)** | 0.75 |
+| Same, with half of the "no pimple" patches taken from right beside a pimple | **0.46 (0.31-0.58)** | 0.79 |
+| The live acne model's own features, pimple patches | 0.31 (0.16-0.45) | 0.72 |
+
+Each pimple row is the average of 10 random draws of training patches; single draws of the NVIDIA row
+ran from 0.25 to 0.42. The rule was written first (rho at least 0.35, lower limit above 0.15, and
+better than the live score) and the averaged NVIDIA and DINOv2-B rows pass it. DINOv3-B, one draw, got
+0.28 and does not. The versions after the NVIDIA row were a second look at the same photos.
+
+**It is not ready for users.** It lights up the jaw edge on clear skin, because that is where most
+pimples are in the side views. Compared at the same number of false alarms:
+
+| Among 78 people with no acne and 41 with grade 2 or more | Finds, with 9 false alarms | Finds, with 16 false alarms |
+|---|---|---|
+| Live score | 9 of 41 | 11 of 41 |
+| Pimple patches (DINOv2-B, with the nearby patches) | 10 of 41 | 24 of 41 |
+| NVIDIA C-RADIOv3-B, learned from graded front-facing photos | 19 of 41 | **31 of 41** |
+
+The last row was learned from killa92 itself, always tested on photos left out, so it must not ship
+([TRAINING-RUNBOOK](TRAINING-RUNBOOK.md)). It shows what 100-150 of our own graded photos should bring,
+and they are the same photos the other concerns need ([NEW-CONCERNS](NEW-CONCERNS.md)). The collection
+kit in `collect/` does not ask graders about acne yet, so add that before collecting. The numbers are
+small and there was one grader, so read the counts as a direction, not as a promise.
+
+**Until then,** read a low acne score as "no strong acne seen", not as "clear skin".
+
+---
+
+## 6. Likely interview questions
 - *Why classification instead of detection?* → see §1 (task reframing after 0.27 mAP).
 - *Why DINOv2 over a supervised ImageNet ViT?* → self-supervised features generalize better
   on small medical-ish datasets; no class bias from ImageNet labels.

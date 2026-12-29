@@ -98,6 +98,12 @@ MODEL_RELEASE = os.environ.get('MODEL_RELEASE', 'unversioned')[:100]
 PUBLIC_SCANS = os.environ.get("PUBLIC_SCANS", "0") == "1"
 ALLOWED_HOSTS = _list("ALLOWED_HOSTS")
 MAX_QUEUE_BYTES = max(1, _int("MAX_QUEUE_MIB", 128)) * 1024 * 1024
+# Skin type is OFF by default since 2026-12-30: on 584 photos it had never seen the deployed
+# checkpoint was right 36.5% of the time (always answering one class gives 40.2%). The published
+# 90.95% was measured mostly on copies of its own training photos. While off, the result is left out of
+# every response, so no page, routine or product match can use it. SKIN_TYPE_ENABLED=1 turns it
+# back on - only do that for a checkpoint tested on people it never saw (docs/03-skin-type.md).
+SKIN_TYPE_ENABLED = os.environ.get("SKIN_TYPE_ENABLED", "0").lower() in ("1", "true", "yes")
 REQUIRED_MODELS = {"skin_type", "acne_severity", "oily_seg", "age", "wrinkle"}
 
 

@@ -9,6 +9,11 @@ Every gate reproduced its published number **exactly** (Dice 0.6318 vs 0.632; 83
 so each row below is the deployed fp16 weights on the true val split. Decision rules were fixed
 in Cell 1 before any number was computed.
 
+> **Correction, 2026-12-30.** The skin_type numbers here come from a validation split in which about
+> 86% of the images had a copy of the same photo in training. They do not show real accuracy: on 584
+> unseen photos the model scored 36.5%. The crop comparison may be affected in the same way. See
+> [docs/03-skin-type.md](../../docs/03-skin-type.md).
+
 | model | training frame (`full`) | production (`serve`) | cost | best | decision |
 |---|---|---|---|---|---|
 | **skin_type** (acc) | **0.9095** | 0.8556 | **+5.4 pp** [3.3, 7.6] | full | **ADOPT `full`** |

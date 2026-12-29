@@ -1,0 +1,80 @@
+{
+ "criteria": {
+  "min_rho": 0.35,
+  "min_ci_low": 0.15,
+  "min_measured_share": 0.5,
+  "remove_below": 0.15,
+  "tone_min_rho": 0.5
+ },
+ "columns_used": {
+  "under_eye_darkness": "Dark circles around eyes(0-5)",
+  "redness": "Redness Severity (0-5)",
+  "dark_spots": "dark spots(0-5)",
+  "pores": "Open pores (0-5)"
+ },
+ "rows": 200,
+ "rows_without_image": 0,
+ "checks": {
+  "under_eye_darkness": {
+   "n_measured": 69,
+   "n_graded": 200,
+   "measured_share": 0.345,
+   "rho": 0.256,
+   "ci95": [
+    0.03,
+    0.455
+   ],
+   "confound_rho_with_grade": {
+    "sharpness": -0.025,
+    "mean_L": -0.034,
+    "face_size": 0.27
+   },
+   "verdict": "KEEP BETA"
+  },
+  "redness": {
+   "n_measured": 141,
+   "n_graded": 200,
+   "measured_share": 0.705,
+   "rho": 0.289,
+   "ci95": [
+    0.124,
+    0.444
+   ],
+   "confound_rho_with_grade": {
+    "sharpness": -0.169,
+    "mean_L": -0.091,
+    "face_size": 0.184
+   },
+   "verdict": "KEEP BETA"
+  },
+  "dark_spots": {
+   "n_measured": 20,
+   "n_graded": 200,
+   "measured_share": 0.1,
+   "rho": 0.486,
+   "ci95": [
+    0.036,
+    0.805
+   ],
+   "confound_rho_with_grade": {
+    "sharpness": -0.167,
+    "mean_L": -0.093,
+    "face_size": 0.206
+   },
+   "verdict": "KEEP BETA"
+  },
+  "pores": {
+   "n_measured": 0,
+   "n_graded": 200,
+   "measured_share": 0.0,
+   "rho": null,
+   "ci95": null,
+   "confound_rho_with_grade": {
+    "sharpness": null,
+    "mean_L": null,
+    "face_size": null
+   },
+   "verdict": "not enough data"
+  }
+ }
+}

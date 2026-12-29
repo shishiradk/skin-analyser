@@ -3,7 +3,8 @@
   const $ = id => document.getElementById(id);
   const state = {user:null,scans:[],selected:new Set(),mode:'login',view:'overview',pendingDelete:null};
   let firebaseConfig={enabled:false,providers:{google:false,apple:false}},firebaseSDK;
-  const labels = {skin_type:'Skin type',acne:'Acne appearance',wrinkle:'Wrinkle appearance',age:'Estimated age',t_zone:'T-zone coverage'};
+  // skin type is left out on purpose, also for older saved scans: see SKIN_TYPE_ENABLED in serve/config.py
+  const labels = {acne:'Acne appearance',wrinkle:'Wrinkle appearance',age:'Estimated age',t_zone:'T-zone coverage'};
   const date = timestamp => new Date(timestamp*1000).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
   const shortDate = timestamp => new Date(timestamp*1000).toLocaleDateString(undefined,{day:'numeric',month:'short'});
   function element(tag,text,className) {const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(className)el.className=className;return el}
@@ -74,7 +75,7 @@
   function renderOverview() {
     const latest=state.scans[0], metrics=latest?.summary.metrics||{};
     $('scan-total').textContent=state.scans.length+' saved scan'+(state.scans.length===1?'':'s');
-    $('overview-stats').replaceChildren(stat('Skin type',value(metrics.skin_type),'Latest saved result'),stat('Acne appearance',value(metrics.acne),'Photo-based estimate'),stat('Estimated age',value(metrics.age),'Not your chronological age'));
+    $('overview-stats').replaceChildren(stat('Acne appearance',value(metrics.acne),'Photo-based estimate'),stat('Wrinkle appearance',value(metrics.wrinkle),'Photo-based estimate'),stat('Estimated age',value(metrics.age),'Not your chronological age'));
     $('latest-date').textContent=latest?date(latest.created_at):'NO SCANS YET';
     if(latest){$('latest-content').replaceChildren(metricRows(latest),element('p',quality(latest),'quality-note'));const link=element('button','Open scan history →','text-button');link.onclick=()=>view('history');$('latest-content').append(link)}
     else $('latest-content').replaceChildren(empty('Start with your first scan.','Take a guided selfie, review your results, then choose Save to dashboard.'));
@@ -93,7 +94,7 @@
       const checkbox=element('input');checkbox.type='checkbox';checkbox.checked=state.selected.has(scan.scan_id);checkbox.setAttribute('aria-label','Select scan from '+date(scan.created_at));
       checkbox.onchange=()=>{if(checkbox.checked&&state.selected.size>=2){checkbox.checked=false;notice('Select up to two scans. Unselect one to choose another.');return}if(checkbox.checked)state.selected.add(scan.scan_id);else state.selected.delete(scan.scan_id);notice('');renderHistory()};
       const title=element('div');title.append(element('h3',date(scan.created_at)),element('small',quality(scan)));
-      const summary=element('p','Skin type: '+value(scan.summary.metrics.skin_type)+' · Acne: '+value(scan.summary.metrics.acne));
+      const summary=element('p','Acne: '+value(scan.summary.metrics.acne)+' · Wrinkles: '+value(scan.summary.metrics.wrinkle));
       const remove=element('button','Delete','text-button');remove.setAttribute('aria-label','Delete saved scan from '+date(scan.created_at));remove.onclick=()=>confirmDelete(scan.scan_id);
       row.append(checkbox,title,summary,remove);return row;
     });

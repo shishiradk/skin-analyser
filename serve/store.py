@@ -46,7 +46,7 @@ _jobs: Dict[str, Dict[str, Any]] = {}
 
 # --------------------------------------------------------------------------- jobs
 def create_job(subject_id: Optional[str] = None, tags: Optional[List[str]] = None,
-               account_id: Optional[str] = None) -> str:
+               account_id: Optional[str] = None, skin_answers: Optional[Dict[str, str]] = None) -> str:
     jid = uuid.uuid4().hex
     with _lock:
         _evict_locked()
@@ -56,6 +56,8 @@ def create_job(subject_id: Optional[str] = None, tags: Optional[List[str]] = Non
             "account_id": account_id,
             # skin-diary tags from serve/progress.DIARY_TAGS (fixed vocabulary, no free text)
             "tags": list(tags or []),
+            # the person's own answers (serve/skin_quiz.py): used for the routine, never persisted
+            "skin_answers": skin_answers,
             "status": "pending",
             "created_at": time.time(),
             "finished_at": None,
@@ -80,12 +82,23 @@ def claim_account_job(jid: str, account_id: str) -> bool:
         return True
 
 
-def _evict_locked() -> None:
-    """Drop expired jobs, then the oldest if still over cap. Caller holds the lock."""
+def drop_expired_jobs() -> None:
+    """Runs every minute (serve/api.py), so a finished scan leaves memory on time even when no new
+    scan comes in."""
+    with _lock:
+        _drop_expired_locked()
+
+
+def _drop_expired_locked() -> None:
     now = time.time()
     for jid in [k for k, v in _jobs.items()
                 if v["finished_at"] and now - v["finished_at"] > JOB_TTL_SECONDS]:
         _jobs.pop(jid, None)
+
+
+def _evict_locked() -> None:
+    """Drop expired jobs, then the oldest if still over cap. Caller holds the lock."""
+    _drop_expired_locked()
     while len(_jobs) >= MAX_JOBS:
         oldest = min(_jobs, key=lambda k: _jobs[k]["created_at"])
         _jobs.pop(oldest, None)

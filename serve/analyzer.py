@@ -53,10 +53,12 @@ try:                      # package import (uvicorn serve.api:app)
     from . import quality
     from . import concerns
     from . import lighting
+    from . import config
 except ImportError:       # flat/script import
     import quality
     import concerns
     import lighting
+    import config
 
 # Rule-based skin tone + beta checks (serve/concerns.py). On by default; BETA_CONCERNS=0 turns
 # them off (the models are unaffected).
@@ -236,7 +238,8 @@ def _slice(img: np.ndarray, r: Optional[_Rect]) -> Optional[np.ndarray]:
 
 
 def _crop_full(img: np.ndarray, box: _Box, lm: Optional[np.ndarray]) -> Optional[np.ndarray]:
-    """The whole upload, face or no face. nb-10 measured the skin-type classifier at 90.95% on
+    """The whole upload, face or no face. nb-10 measured the skin-type classifier at 90.95% (inflated
+    by copies of training photos in val, see docs/03-skin-type.md; the comparison is paired) on
     its own val frames and 85.56% on the `serve` crop of the same frames (paired CI on the
     gap [+3.3, +7.6] pp); every tighter crop was worse still, and 48/630 of its training-style
     images have no detectable face at all. That model learned from whole frames and wants
@@ -838,7 +841,7 @@ class SkinAnalyzer:
             t = now
 
         lap("detect_and_quality")
-        if "skin_type" in self.models:
+        if config.SKIN_TYPE_ENABLED and "skin_type" in self.models:   # off: see config.py
             out["skin_type"] = self._classify("skin_type", crop("skin_type"), self.SKIN_TYPES)
             lap("skin_type")
         if "acne_severity" in self.models:
@@ -938,9 +941,12 @@ class SkinAnalyzer:
             "image_size": [int(w), int(h)],
             "layers": layers,
             "skipped": skipped,
-            "no_map": ["skin_type", "acne"],
-            "no_map_reason": "Skin type and breakouts are whole-face grades from classifiers; "
-                             "they do not say where on the face, so they have no map.",
+            "no_map": (["skin_type"] if config.SKIN_TYPE_ENABLED else []) + ["acne"],
+            "no_map_reason": ("Skin type and breakouts are whole-face grades from classifiers; "
+                              "they do not say where on the face, so they have no map."
+                              if config.SKIN_TYPE_ENABLED else
+                              "Breakouts are a whole-face grade from a classifier; it does not "
+                              "say where on the face, so it has no map."),
             "how_to_draw": "Each layer's PNG holds the mask in its alpha channel. Draw it scaled "
                            "into `bbox` ([x1, y1, x2, y2], pixels of the uploaded image after "
                            "EXIF rotation) and tint it with any colour.",
@@ -1064,9 +1070,9 @@ class SkinAnalyzer:
             the detector cropped. Measured live it sat in a 31-36% band for every face and
             flipped the verdict on ~2pp of framing. Replaced by a FACE-RELATIVE ratio.
           * the old `skin_type_from_segmentation` disagreed with the real DINOv2 skin-type
-            classifier (90.95% val acc, trained on actual oily/dry/normal labels) on 3 of 5
-            test faces. A second, unvalidated skin-type answer is worse than none — dropped.
-            Consumers should read the `skin_type` field instead.
+            classifier on 3 of 5 test faces. A second, unvalidated skin-type answer is worse
+            than none — dropped. (That classifier is itself withheld since 2026-12-30: see
+            config.SKIN_TYPE_ENABLED.)
         """
         x = _preprocess(img, self.sizes["oily_seg"]).to(self.device, memory_format=self._conv_format())
         mask = self.models["oily_seg"](x)[0].argmax(0).cpu().numpy()
@@ -1080,7 +1086,7 @@ class SkinAnalyzer:
             "class_areas": areas,
             "measures": "anatomical T-zone region (oil-prone by dermatological convention); "
                         "NOT a measurement of oil, sebum or shine",
-            "for_skin_type_see": "skin_type",
+            **({"for_skin_type_see": "skin_type"} if config.SKIN_TYPE_ENABLED else {}),
             # model-space class map (0 bg, 1 t_zone, 2 rest of face); popped by analyze()
             "_mask": mask,
         }

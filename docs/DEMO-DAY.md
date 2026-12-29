@@ -97,4 +97,5 @@ until then. It is slower per scan (~6–8 s) and depends on college internet.
 Honest answers are on the `/v2/metrics` page and in every result's `models` block. The short
 version: real human labels for every deployed model; validation numbers are on each dataset's
 own held-out split, not on phone selfies; age is ±3 y for young faces and ±6–9 y for older
-ones and the API says so per prediction; it never stores a photo and never names a disease.
+ones and the API says so per prediction; skin type is not read from the photo, because that was right only 36.5%
+of the time on photos it had never seen, so three optional questions ask the person instead; it never stores a photo and never names a disease.

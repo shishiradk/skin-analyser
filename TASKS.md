@@ -4,7 +4,7 @@ Each task is self-contained: why it exists, exactly what to change, how to prove
 Work them in order within a priority band. Do not start a task whose **Blocked on** line names
 something a human has not done yet — do the agent-side half and stop.
 
-Last reconciled: 2026-09-16. T1-T7, T9, T12 done; age served as a v3+v3b ensemble (4.07); skin_type served the whole frame (nb10). Open: T8 (needs H6), T10 (needs the go), T11, T13.
+Last reconciled: 2026-09-16. T1-T7, T9, T12 done; age served as a v3+v3b ensemble (4.07); skin_type served the whole frame (nb10). Update 2026-12-30: skin_type switched off, its 90.95% is withdrawn, and the routine asks the person three questions instead (docs/03-skin-type.md). The acne model misses mild acne on ordinary photos (docs/01-acne-severity.md). Next step for acne, redness, dark circles, dark spots and pores: 100-150 of our own graded photos (docs/NEW-CONCERNS.md). Open: T8 (needs H6), T10 (needs the go), T11, T13.
 
 ---
 
@@ -119,7 +119,7 @@ paired bootstrap → pre-registered decision), one section per model:
 |---|---|---|---|---|
 | wrinkle | FFHQ-Wrinkle val masks (nb-06 split; kernel `wrinkle-segmentation-1024`) | mask | Dice + severity-bucket agreement | Dice 0.63 |
 | acne | ACNE04 val (nb-01-v2 split) | grade | exact / within-1 | 83.45% |
-| skin_type | nb-03 val split | label | accuracy | 90.95% |
+| skin_type | nb-03 val split | label | accuracy | 90.95% (inflated by copies, withdrawn 2026-12-30) |
 | oily_seg | CelebAMask-HQ val (nb-02) | derived mask | mIoU | 0.932 |
 
 Complications you must handle, not skip:

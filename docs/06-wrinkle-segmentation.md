@@ -160,6 +160,44 @@ mean sigmoid probability over the predicted pixels — or, when the mask is empt
 `none`), `1 - max(prob)` instead, which is a different quantity carried on the same scale and
 feeds the same `low_confidence < 0.5` flag.
 
+### Would other thresholds grade better? No (2026-12-30)
+
+The thresholds were fitted on whole images, but the server cuts out the face first. So we refitted
+them on the cut-out face and tested three versions on 200 validation photos. The pass rule was
+written first: clearly better exact agreement, and no worse at phone distance.
+
+| Thresholds | Exact, 100 unused photos | Exact, all 200 | Within one grade, all 200 |
+|---|---|---|---|
+| **Current (kept)** | **54.0%** | 55.5% | 91.0% |
+| Fitted on the cut-out face | 55.0% (+1.0, 95% CI -8 to +10) | 60.0% (+4.5, CI -2 to +11) | 95.5% |
+| Scaled by the size of the face box | 55.0% (+1.0, CI -9 to +10) | 59.0% (+3.5, CI -3.5 to +10) | 96.0% |
+| Curve fitted to the model's own output | 53.0% (-1.0, CI -11 to +9) | not a fair test | not a fair test |
+
+- **The first 100 photos showed +8 points and the next 100 showed +1.** The first gain was luck.
+- **Two versions did make fewer errors of two grades or more** (within one grade 91.0% to 95.5% and
+  96.0%), but only on tightly framed photos. At phone distance that gain is gone.
+- **Thresholds are not what holds the grade back.** Even cut-offs tuned on the answers reach only
+  63-65.5%. The predicted area runs from 0.6 to 2.0 times the true one, and a middle grade is only
+  1.5-1.7 times wide. A better model, or fewer grades, is what would help.
+- **Distance alone changes the grade for 1 face in 5** (20.5%) when the same face fills 35%, 25% or
+  15% of the picture, nearly always by one grade. Scaling by the face box cuts that to 13.5%, but is
+  not more accurate. Test it on real repeat selfies before using it for progress tracking.
+
+### On photos from another source (2026-12-30)
+
+The live wrinkle score was compared with one person's grades on 145 killa92 photos that the model had
+never seen. The number is Spearman rho; 0 means no link and 1 means the same order.
+
+| Human grade | Live wrinkle score | NVIDIA C-RADIOv3-B with a small head |
+|---|---|---|
+| Fine lines round the eyes | **0.64** (95% CI 0.51-0.75) | 0.47 |
+| Forehead lines | 0.35 (0.18-0.51) | 0.48 |
+
+So this model carries over to other people's photos, best for lines round the eyes. The NVIDIA head was
+trained on photos from this same source and still did worse there. On the forehead the two are too close
+to call (difference 0.13, CI -0.06 to 0.33). Only 56 of the 145 photos pass our photo check; on those the
+live score gets 0.58 and 0.33. One grader, so treat it as a sanity check, not as a clinical result.
+
 ## 4. Likely interview questions
 - *Why did you replace the classifier?* → its labels were invented (texture-energy quartiles). It
   scored ~76% on its own proxy val set but was near-chance on real faces — 0.31–0.49 top-class

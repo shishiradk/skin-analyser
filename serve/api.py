@@ -21,6 +21,8 @@ Endpoints:
     GET  /v2/subjects/{id}/progress -> trends over usable scans, change vs noise, diary counts
     POST /v2/precheck            -> live camera guidance on a small preview frame (no models)
     POST /v2/ingredients/check   -> check a product's INCI list against a scan and a routine
+    GET  /v2/skin-questions      -> three questions that replace a skin type read from the photo
+    POST /v2/routine             -> rebuild the routine for new answers, without a new scan
     DELETE /v2/subjects/{id}     -> erase a subject (app-store "delete my data" requirement)
 
 Auth: X-API-Key on every endpoint except / and /health when API_KEYS is set (serve/config.py).
@@ -49,7 +51,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 
-from serve import config, progress, quality, recommend, schema, security, store
+from serve import config, progress, quality, recommend, schema, security, skin_quiz, store
 from serve import pages, accounts, dashboard_api, firebase_auth
 from serve.analyzer import SkinAnalyzer
 from serve.inference_queue import InferenceQueue
@@ -85,7 +87,8 @@ async def lifespan(app: FastAPI):
     # Every inference - v1 and v2 alike - goes through ONE FIFO queue. See serve/inference_queue.py for
     # why parallel inference on a CPU host is strictly worse than serial.
     def _done(scan_id: str, raw: dict) -> None:
-        store.finish_job(scan_id, schema.normalise(raw), raw=raw)
+        job = store.get_job(scan_id) or {}          # gone when its subject was erased meanwhile
+        store.finish_job(scan_id, schema.normalise(raw, job.get("skin_answers")), raw=raw)
 
     app.state.analyzer = None
     app.state.queue = None
@@ -110,16 +113,17 @@ async def lifespan(app: FastAPI):
             if not config.BACKGROUND_MODEL_LOADING:
                 raise
 
-    async def identity_cleanup():
+    async def housekeeping():
         from starlette.concurrency import run_in_threadpool
         while True:
+            store.drop_expired_jobs()
             try:
                 await run_in_threadpool(firebase_auth.retry_deletions)
             except Exception:
                 log.warning('Identity deletion cleanup needs attention; queued requests will retry')
             await asyncio.sleep(60)
 
-    identity_worker = asyncio.create_task(identity_cleanup())
+    housekeeper = asyncio.create_task(housekeeping())
     loader = None
     if config.BACKGROUND_MODEL_LOADING:
         loader = asyncio.create_task(load_models())
@@ -130,8 +134,8 @@ async def lifespan(app: FastAPI):
     finally:
         from starlette.concurrency import run_in_threadpool
         app.state.stopping = True
-        identity_worker.cancel()
-        await asyncio.gather(identity_worker, return_exceptions=True)
+        housekeeper.cancel()
+        await asyncio.gather(housekeeper, return_exceptions=True)
         if loader is not None:
             loader.cancel()
             await asyncio.gather(loader, return_exceptions=True)
@@ -156,7 +160,7 @@ app.add_middleware(security.UploadGateMiddleware)
 # Separate slots, so camera previews and ingredient checks never use up the two scan-upload slots.
 app.add_middleware(security.UploadGateMiddleware, paths=("/v2/precheck",), max_bytes=2 * 1024 * 1024,
                    max_active=8, timeout=10, accounts=False)
-app.add_middleware(security.UploadGateMiddleware, paths=("/v2/ingredients/check",), max_bytes=64 * 1024,
+app.add_middleware(security.UploadGateMiddleware, paths=("/v2/ingredients/check", "/v2/routine"), max_bytes=64 * 1024,
                    max_active=8, timeout=10, accounts=False, json_body=True)
 app.add_middleware(security.RequestContextMiddleware)
 if config.ALLOWED_HOSTS:
@@ -260,7 +264,9 @@ def ui_features():
     # Tell the page whether this server keeps subject history: with it off, a scan that carries a
     # subject_id is refused, so the page must not offer progress tracking.
     flags = json.dumps({"history": config.SUBJECT_HISTORY_ENABLED})
-    return Response(f"window.SKIN_FEATURES={flags};\n" + UI_FEATURES_PATH.read_text(encoding="utf-8"),
+    questions = json.dumps({"questions": skin_quiz.QUESTIONS, "note": skin_quiz.NOTE})
+    return Response(f"window.SKIN_FEATURES={flags};\nwindow.SKIN_QUIZ={questions};\n"
+                    + UI_FEATURES_PATH.read_text(encoding="utf-8"),
                     media_type="text/javascript")
 
 
@@ -324,11 +330,12 @@ def _decode(raw: bytes) -> np.ndarray:
 
 
 def _submit(request: Request, arr: np.ndarray, subject_id: Optional[str],
-            tags: Optional[list] = None) -> tuple:
+            tags: Optional[list] = None, skin_answers: Optional[dict] = None) -> tuple:
     """Shared by v1 and v2: create the job and enqueue, or 429 when the backlog is full."""
     q: InferenceQueue = request.app.state.queue
     user = accounts.current(request)
-    scan_id = store.create_job(subject_id, tags, account_id=user['id'] if user else None)
+    scan_id = store.create_job(subject_id, tags, account_id=user['id'] if user else None,
+                               skin_answers=skin_answers)
     try:
         ahead = q.submit(scan_id, arr, max_pending=config.MAX_QUEUE)
     except InferenceQueue.Full:
@@ -386,16 +393,19 @@ async def analyze(request: Request, file: UploadFile = File(...)):
 async def create_scan(request: Request,
                       file: UploadFile = File(...),
                       subject_id: Optional[str] = Form(None),
-                      tags: Optional[str] = Form(None)):
+                      tags: Optional[str] = Form(None),
+                      skin_answers: Optional[str] = Form(None)):
     """Submit an image for analysis. Returns immediately with a scan_id and queue position.
 
     The image is decoded and validated synchronously (so a bad upload fails fast with a real
     error); the inference runs in the FIFO queue. Pass an optional `subject_id` to accumulate
     results for one person over time - no image is ever stored, only scores. Optional `tags`
     is a comma-separated list from the fixed skin-diary vocabulary (GET /v2/subjects/{id}/progress
-    lists it); unknown tags are dropped, free text is never stored.
+    lists it); unknown tags are dropped, free text is never stored. Optional `skin_answers` is
+    the person's answers to GET /v2/skin-questions as JSON; the routine uses them.
     """
     _require_ready(request)
+    answers = _skin_answers(skin_answers)
     if subject_id is not None:
         _require_subject_history()
     if subject_id is not None and not (1 <= len(subject_id) <= 128):
@@ -403,10 +413,19 @@ async def create_scan(request: Request,
     from starlette.concurrency import run_in_threadpool
     arr = await run_in_threadpool(_decode, await file.read(MAX_UPLOAD_BYTES + 1))
     q: InferenceQueue = request.app.state.queue
-    scan_id, ahead = _submit(request, arr, subject_id, progress.clean_tags(tags) if subject_id else None)
+    scan_id, ahead = _submit(request, arr, subject_id, progress.clean_tags(tags) if subject_id else None,
+                             answers)
     return {"scan_id": scan_id, "status": "pending", "poll": f"/v2/scans/{scan_id}",
             "queue": {"ahead": ahead, "eta_seconds": round((ahead + 1) * q.stats()["avg_seconds"], 1)},
             "note": "Poll every 1-2 s. `queue.ahead` is how many scans run before yours."}
+
+
+def _skin_answers(value) -> Optional[dict]:
+    """None when the client sent none; {} when it said the person has none."""
+    try:
+        return None if value is None else skin_quiz.read(value)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 def _visible_job(request: Request, scan_id: str) -> Optional[dict]:
@@ -417,6 +436,12 @@ def _visible_job(request: Request, scan_id: str) -> Optional[dict]:
         if not user or user["id"] != job["account_id"]:
             return None
     return job
+
+
+def _held_result(request: Request, scan_id) -> Optional[dict]:
+    """The v2 result of a finished scan that is still in memory and visible to this caller."""
+    job = _visible_job(request, scan_id) if isinstance(scan_id, str) and scan_id else None
+    return job["result"] if job and job["status"] == "ready" else None
 
 
 @app.get("/v2/scans/{scan_id}", dependencies=authed)
@@ -489,6 +514,39 @@ def metrics_catalogue():
     return schema.catalogue()
 
 
+@app.get("/v2/skin-questions")
+def skin_questions():
+    """Three optional questions about how the skin feels. The answers replace a skin type read from
+    the photo: send them as `skin_answers` with a scan, to POST /v2/routine, or with an ingredient
+    check. The server never writes them to disk."""
+    return {"questions": skin_quiz.QUESTIONS, "answers": skin_quiz.ANSWERS, "note": skin_quiz.NOTE}
+
+
+@app.post("/v2/routine", dependencies=[Depends(security.require_api_key),
+                                        Depends(security.precheck_rate_limit)])
+def routine(request: Request, payload: dict = Body(...)):
+    """Build the routine again when the person answers or changes the skin questions, without a new
+    scan. Body: {"skin_answers": {...}, "scan_id": "..."} while the scan is held (30 min), or
+    {"skin_answers": {...}, "result": <the v2 result the app kept>} after that. Stores nothing.
+    Leave `skin_answers` out to use the ones sent with the scan; send {} when they were removed."""
+    answers, scan_id = _skin_answers(payload.get("skin_answers")), payload.get("scan_id")
+    job = _visible_job(request, scan_id) if isinstance(scan_id, str) else None
+    if job and job["status"] == "ready":
+        result = job["result"]
+    elif isinstance(payload.get("result"), dict):
+        try:
+            result = recommend.saved_result(payload["result"])
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+    elif job and not job["finished_at"]:
+        raise HTTPException(status_code=409, detail="This scan is still running. Ask again when its "
+                                                    "result is ready.")
+    else:
+        raise HTTPException(status_code=404, detail="This scan has expired or failed. Send the "
+                                                    "`result` you saved, or take a new scan.")
+    return {"recommendations": recommend.recommend(result, answers)}
+
+
 @app.get("/v2/subjects/{subject_id}/progress", dependencies=authed + [Depends(_require_subject_history)])
 def subject_progress(subject_id: str, limit: int = 100):
     """Trends for one subject: only scans whose photo passed the quality gate count, every
@@ -524,18 +582,15 @@ async def precheck(request: Request, file: UploadFile = File(...),
 @app.post("/v2/ingredients/check", dependencies=protected)
 def ingredients_check(request: Request, payload: dict = Body(...)):
     """Check one product's ingredient list. Body: {"ingredients": "<INCI list>",
-    "routine": "<optional: ingredient lists you already use>", "scan_id": "<optional>"}.
-    With a scan_id whose result is still held (30 min), cautions are tailored to that scan."""
+    "routine": "<optional: ingredient lists you already use>", "scan_id": "<optional>",
+    "skin_answers": {<optional>}}. With a scan_id whose result is still held (30 min), cautions
+    are tailored to that scan; with skin_answers, to the person's own skin type."""
     text = payload.get("ingredients") if isinstance(payload, dict) else None
     if not isinstance(text, str) or not text.strip():
         raise HTTPException(status_code=400, detail="`ingredients` must be a non-empty string.")
     if len(text) > 5000:
         raise HTTPException(status_code=413, detail="Ingredient list too long (max 5000 chars).")
     routine = payload.get("routine") if isinstance(payload.get("routine"), str) else None
-    result = None
-    sid = payload.get("scan_id")
-    if isinstance(sid, str) and sid:
-        job = _visible_job(request, sid)
-        if job and job.get("status") == "ready":
-            result = job.get("result")
-    return recommend.check_ingredients(text, result, (routine or "")[:5000] or None)
+    return recommend.check_ingredients(text, _held_result(request, payload.get("scan_id")),
+                                       (routine or "")[:5000] or None,
+                                       _skin_answers(payload.get("skin_answers")))

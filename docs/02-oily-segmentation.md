@@ -175,8 +175,8 @@ Two things to be blunt about:
   (`serve/analyzer.py`) is intended to hold that framing roughly constant. Whether it actually
   does — and whether the hand-picked 0.35 / 0.15 cut points are stable across real framings —
   was never measured; those constants are uncalibrated. The genuinely informative field is `class_areas` — the
-  **t_zone : general_oily ratio**, which is framing-invariant. The real `skin_type` answer comes
-  from Notebook 03's classifier (90.95% on actual oily/dry/normal labels), not from here.
+  **t_zone : general_oily ratio**, which is framing-invariant. Neither this nor Notebook
+  03's classifier can say whether skin is oily or dry: that one failed on unseen photos.
 
 ---
 

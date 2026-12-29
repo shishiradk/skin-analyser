@@ -16,6 +16,8 @@ scan, and does it in the open:
   * GATED ON TRUST. No suggestions from a photo the quality gate rejected, none from a metric
     flagged low_confidence (those are listed as "not used" instead), and severe acne gets a
     "see a dermatologist" answer rather than stronger over-the-counter actives.
+  * SKIN TYPE COMES FROM THE PERSON. Three optional answers (serve/skin_quiz.py) choose the
+    moisturiser. Without them the routine uses one that suits most skin.
   * CONFLICTS ARE RESOLVED, NOT LISTED. Two actives that irritate together (a retinoid and an
     exfoliating acid) are put on alternate nights in the routine itself.
 
@@ -29,10 +31,12 @@ import json
 import os
 from typing import Any, Dict, List, Optional
 
-RULES_VERSION = "1.0"
+from serve import skin_quiz
+
+RULES_VERSION = "1.1"
 
 # Thresholds on the v2 0-100 scores. Chosen, not fitted - stated so they can be argued with.
-ACNE_SCORE_ACTIVE = 20.0        # below this the expected grade is "clear" (see schema._band)
+ACNE_SCORE_ACTIVE = 25.0        # below this the scan calls the skin "clear" (see schema._band)
 ACNE_SCORE_SEVERE = 60.0        # expected grade past "severe"; OTC escalation stops here
 WRINKLE_SCORE_ACTIVE = 50.0     # above the FFHQ-Wrinkle median coverage
 
@@ -96,11 +100,49 @@ def _item(key: str, because: str, metric: Optional[str]) -> Dict[str, Any]:
     return out
 
 
-def recommend(result: Dict[str, Any]) -> Dict[str, Any]:
-    """v2 envelope -> {status, routine{am,pm}, ingredients, not_used, refer, ...}. Pure."""
+def _usable_score(m: Optional[Dict[str, Any]]) -> Optional[float]:
+    return float(m.get("score") or 0.0) if m and not m.get("low_confidence") else None
+
+
+def saved_result(value: Dict[str, Any]) -> Dict[str, Any]:
+    """The fields the rules read, copied out of a v2 result that a client kept and sent back.
+    Each one is checked, because anyone can send anything here. Raises ValueError when it is not a
+    v2 result: without its scores a severe breakout would silently lose its doctor's notice."""
+    q = value.get("image_quality")
+    out: Dict[str, Any] = {
+        "face_detected": value.get("face_detected") is True,
+        "image_quality": {"usable": not (isinstance(q, dict) and q.get("usable") is False)},
+        "metrics": []}
+    if not isinstance(value.get("metrics"), list):
+        raise ValueError("`result` must be a v2 scan result, with its `metrics` list.")
+    for mid in ("acne", "wrinkle"):
+        m = _metric(value, mid) or {}
+        score, category = m.get("score"), m.get("category")
+        if type(score) not in (int, float) or not 0 <= score <= 100:      # also drops NaN
+            continue
+        out["metrics"].append({
+            "id": mid, "score": float(score),
+            "low_confidence": bool(m.get("low_confidence")),
+            "category": category if category in ("clear", "mild", "moderate", "marked") else None})
+    return out
+
+
+def _own_skin(result: Dict[str, Any], answers: Optional[Dict[str, str]]) -> Optional[Dict[str, Any]]:
+    """What the person said about their skin. `answers` None means none were sent now, so the ones
+    that came with the scan count; an empty dict means the person removed them."""
+    if answers is not None:
+        return skin_quiz.report(answers)
+    return (result.get("recommendations") or {}).get("skin_type")
+
+
+def recommend(result: Dict[str, Any], answers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """v2 envelope and the person's own answers (see _own_skin) -> {status, routine{am,pm},
+    ingredients, skin_type, not_used, refer, ...}. Pure."""
+    me = _own_skin(result, answers)
+    tight = bool(me and me["tight"])
     base = {"rules_version": RULES_VERSION, "disclaimer": DISCLAIMER,
             "basis": "rule-based, ingredient-first; thresholds stated in serve/recommend.py",
-            "products": [], "product_source": None}
+            "skin_type": me, "products": [], "product_source": None}
     q = result.get("image_quality") or {}
     if not result.get("face_detected") or q.get("usable") is False:
         return {**base, "status": "retake",
@@ -109,6 +151,7 @@ def recommend(result: Dict[str, Any]) -> Dict[str, Any]:
                 "routine": {"am": [], "pm": []}, "ingredients": [], "not_used": [], "refer": None}
 
     picks: Dict[str, Dict[str, Any]] = {}
+    when: Dict[str, str] = {}               # where on the face a step goes, when that matters
     not_used: List[Dict[str, str]] = []
     refer: Optional[str] = None
 
@@ -116,92 +159,116 @@ def recommend(result: Dict[str, Any]) -> Dict[str, Any]:
         if key not in picks:
             picks[key] = _item(key, because, metric)
 
-    add("gentle_cleanser", "everyone", None)
+    add("gentle_cleanser", "everyone" + (f"; more so for you, because {skin_quiz.TIGHT}" if tight else ""), None)
     add("spf", "everyone - daily sunscreen is the single most effective anti-ageing step", None)
 
-    # -- skin type -> moisturiser and supporting ingredients
+    ac, wr = _metric(result, "acne"), _metric(result, "wrinkle")
+    acne, lines = _usable_score(ac), _usable_score(wr)
+    treats_acne = (acne or 0.0) >= ACNE_SCORE_ACTIVE
+    # acne treatments and retinoids dry the whole face
+    drying = treats_acne or (lines or 0.0) >= WRINKLE_SCORE_ACTIVE
+    # AAD, combination skin: moisturise the dry spots and skip the oily areas
+    zones = ("all over, because other steps here dry the skin" if drying else
+             "on your cheeks and any dry spots; skip the forehead and nose")
+
+    # -- skin type -> moisturiser and supporting ingredients. The person's answers come first; the
+    #    photo model only has a say when SKIN_TYPE_ENABLED put it in the envelope.
     st = _metric(result, "skin_type")
-    if st and not st.get("low_confidence"):
-        lab = st.get("label")
-        why = f"skin type read as {lab} ({round(float(st.get('confidence') or 0) * 100)}% confidence)"
-        if lab == "oily":
-            add("moisturizer_gel", why, "skin_type")
-            add("niacinamide", why, "skin_type")
-        elif lab == "dry":
-            add("moisturizer_rich", why, "skin_type")
-            add("hyaluronic_acid", why, "skin_type")
-        else:
-            add("moisturizer_basic", why, "skin_type")
+    skin = why = source = None
+    if me:
+        skin, why, source = me["label"], me["because"], me["source"]
+        if not skin:
+            not_used.append({"metric": "skin_type", "reason": why})
+    elif st and not st.get("low_confidence"):
+        skin, source = st.get("label"), "skin_type"
+        why = f"skin type read as {skin} ({round(float(st.get('confidence') or 0) * 100)}% confidence)"
+    elif st:
+        not_used.append({"metric": "skin_type",
+                         "reason": "the model was unsure (low confidence), so the routine "
+                                   "does not depend on skin type"})
+    if skin == "oily":
+        add("moisturizer_gel", why, source)
+        add("niacinamide", why, source)
+    elif skin == "dry":
+        add("moisturizer_rich", why, source)
+        add("hyaluronic_acid", why, source)
+    elif skin == "combination":
+        moist = "moisturizer_rich" if tight else "moisturizer_gel" if drying else "moisturizer_basic"
+        add(moist, why + ("; " + skin_quiz.TIGHT if tight else ""), source)
+        when[moist] = zones
+        add("niacinamide", why, source)
+        when["niacinamide"] = "on the forehead and nose"
+    elif tight and me["answers"].get("cheeks_shiny") != "yes":
+        # no clear type, but tight skin wants the ceramides whatever the type, more so with treatments
+        add("moisturizer_rich", skin_quiz.TIGHT, source)
+        if me["answers"].get("forehead_nose_shiny") == "yes":
+            when["moisturizer_rich"] = zones
+    elif treats_acne:
+        add("moisturizer_gel", "acne actives dry the skin; a light moisturiser offsets it", "acne")
+    elif skin:
+        add("moisturizer_basic", why, source)
     else:
-        add("moisturizer_basic", "skin type was not used (see not_used)", None)
-        if st:
-            not_used.append({"metric": "skin_type",
-                             "reason": "the model was unsure (low confidence), so the routine "
-                                       "does not depend on skin type"})
+        add("moisturizer_basic", "suits most skin; this routine does not depend on skin type", None)
 
     # -- acne
-    ac = _metric(result, "acne")
-    if ac and not ac.get("low_confidence"):
-        score = float(ac.get("score") or 0.0)
+    if acne is not None:
+        score = acne
         cat = ac.get("category") or ac.get("display")
-        why = f"breakout score {round(score)}/100 ({cat})"
+        why = f"breakout score {round(score)}/100" + (f" ({cat})" if cat else "")
         if score >= ACNE_SCORE_SEVERE:
             refer = ("The breakout score is in the severe range. Over-the-counter products are "
                      "unlikely to be enough and can scar if overused - a dermatologist can "
                      "prescribe treatment that works faster.")
             add("benzoyl_peroxide", why + "; only as a gentle wash until you see a doctor", "acne")
-        elif score >= ACNE_SCORE_ACTIVE:
+        elif treats_acne:
             add("salicylic_acid", why, "acne")
             add("benzoyl_peroxide", why, "acne")
             add("adapalene", why, "acne")
-            if "moisturizer_rich" not in picks and "moisturizer_gel" not in picks:
-                add("moisturizer_gel", "acne actives dry the skin; a light moisturiser offsets it",
-                    "acne")
-    elif ac:
-        not_used.append({"metric": "acne", "reason": "the model was unsure (low confidence)"})
+    else:
+        not_used.append({"metric": "acne", "reason": "the model was unsure (low confidence)" if ac
+                         else "this result has no breakout score"})
 
     # -- wrinkles
-    wr = _metric(result, "wrinkle")
-    if wr and not wr.get("low_confidence"):
-        score = float(wr.get("score") or 0.0)
-        if score >= WRINKLE_SCORE_ACTIVE:
-            why = (f"line score {round(score)}/100 - above the median of the training set "
+    if lines is not None:
+        if lines >= WRINKLE_SCORE_ACTIVE:
+            why = (f"line score {round(lines)}/100 - above the median of the training set "
                    "(a dataset comparison, not a clinical grade)")
             if "adapalene" in picks:
                 picks["adapalene"]["because"] += "; also covers " + why
-            else:
+            elif refer is None:                 # with severe acne a retinoid is the doctor's call
                 add("retinol", why, "wrinkle")
             add("peptides", why, "wrinkle")
-    elif wr:
+    else:
         not_used.append({"metric": "wrinkle",
                          "reason": "coverage sat on a severity-band edge, so the band could flip "
-                                   "on a re-take"})
+                                   "on a re-take" if wr else "this result has no line score"})
 
-    routine = _routine(picks, severe=refer is not None)
+    routine = _routine(picks, refer is not None, when)
     out = {**base, "status": "ok", "routine": routine,
            "ingredients": list(picks.values()), "not_used": not_used, "refer": refer}
-    products = match_products(list(picks), _metric(result, "skin_type"))
+    products = match_products(list(picks), skin)
     if products is not None:
         out["products"], out["product_source"] = products
     return out
 
 
-def _routine(picks: Dict[str, Dict[str, Any]], severe: bool) -> Dict[str, List[Dict[str, str]]]:
+def _routine(picks: Dict[str, Dict[str, Any]], severe: bool,
+             where: Dict[str, str]) -> Dict[str, List[Dict[str, str]]]:
     """Order the picks into AM / PM steps, putting irritating pairs on alternate nights."""
     def step(key: str, when: str = "") -> Dict[str, str]:
         return {"id": key, "name": INGREDIENTS[key]["name"], **({"when": when} if when else {})}
 
     am: List[Dict[str, str]] = [step("gentle_cleanser")]
     pm: List[Dict[str, str]] = [step("gentle_cleanser")]
-    for k in ("niacinamide", "hyaluronic_acid"):
-        if k in picks:
-            am.append(step(k))
-    if "benzoyl_peroxide" in picks:
+    if "benzoyl_peroxide" in picks:         # rinsed off, so it goes before anything that stays on
         am.append(step("benzoyl_peroxide", "short-contact: on 2-5 minutes, then rinse"
                                            if not severe else "as a wash, until you see a doctor"))
+    for k in ("niacinamide", "hyaluronic_acid"):
+        if k in picks:
+            am.append(step(k, where.get(k, "")))
     moist = next((k for k in ("moisturizer_gel", "moisturizer_rich", "moisturizer_basic")
                   if k in picks), "moisturizer_basic")
-    am += [step(moist), step("spf", "last step every morning, even indoors near windows")]
+    am += [step(moist, where.get(moist, "")), step("spf", "last step every morning, even indoors near windows")]
 
     retinoid = next((k for k in ("adapalene", "retinol") if k in picks), None)
     exfoliant = "salicylic_acid" if "salicylic_acid" in picks else None
@@ -215,15 +282,15 @@ def _routine(picks: Dict[str, Dict[str, Any]], severe: bool) -> Dict[str, List[D
         pm.append(step(exfoliant, "every other night to start"))
     if "peptides" in picks:
         pm.append(step("peptides", "on nights without a retinoid" if retinoid else ""))
-    pm.append(step(moist))
+    pm.append(step(moist, where.get(moist, "")))
     return {"am": am, "pm": pm}
 
 
-def match_products(ingredient_ids: List[str], skin_type_metric: Optional[Dict[str, Any]]):
+def match_products(ingredient_ids: List[str], skin_type: Optional[str] = None):
     """Optional catalogue matching. Returns None when no catalogue is configured.
 
     The catalogue is a JSON list of {"name", "ingredients": [ids from INGREDIENTS],
-    "skin_types": [...], "url"?}. A product is listed only for an ingredient the scan asked
+    "skin_types": [oily / dry / normal / combination], "url"?}. A product is listed only for an ingredient the scan asked
     for, and only if it does not exclude the user's skin type. Nothing is ranked by anything
     other than how many of the requested ingredients it carries."""
     path = os.environ.get("PRODUCT_CATALOG_PATH", "")
@@ -236,8 +303,8 @@ def match_products(ingredient_ids: List[str], skin_type_metric: Optional[Dict[st
         label = (data.get("label") if isinstance(data, dict) else None) or os.path.basename(path)
     except Exception:
         return None
-    st = (skin_type_metric or {}).get("label") if skin_type_metric and not (
-        skin_type_metric.get("low_confidence")) else None
+    # what suits normal skin also suits a combination face; a catalogue may name it directly too
+    fits = [skin_type] + (["normal"] if skin_type == "combination" else [])
     want = set(ingredient_ids)
     hits = []
     for p in items or []:
@@ -246,7 +313,7 @@ def match_products(ingredient_ids: List[str], skin_type_metric: Optional[Dict[st
         ings = set(p.get("ingredients") or [])
         shared = sorted(ings & want)
         types = p.get("skin_types") or []
-        if not shared or (st and types and st not in types):
+        if not shared or (skin_type and types and not any(t in types for t in fits)):
             continue
         hits.append({"name": str(p["name"]), "matches": shared,
                      **({"url": str(p["url"])} if p.get("url") else {}),
@@ -289,8 +356,10 @@ def _classes_in(text: str) -> Dict[str, List[str]]:
 
 
 def check_ingredients(text: str, result: Optional[Dict[str, Any]] = None,
-                      routine_text: Optional[str] = None) -> Dict[str, Any]:
-    """Check a product's ingredient list against the user's latest scan and current routine."""
+                      routine_text: Optional[str] = None,
+                      answers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """Check a product's ingredient list against the user's latest scan, their own answers about
+    their skin (see _own_skin) and their current routine."""
     text = (text or "")[:5000]
     found = _classes_in(text)
     routine = _classes_in(routine_text or "") if routine_text else {}
@@ -323,23 +392,26 @@ def check_ingredients(text: str, result: Optional[Dict[str, Any]] = None,
             flag("caution", "Doubles up an active you already use (" + ", ".join(dup) + ") - "
                             "more of the same active mostly adds irritation.")
 
-    # against the scan
-    st = _metric(result or {}, "skin_type") if result else None
-    ac = _metric(result or {}, "acne") if result else None
-    st_label = st.get("label") if st and not st.get("low_confidence") else None
-    acne_active = bool(ac and not ac.get("low_confidence")
-                       and float(ac.get("score") or 0) >= ACNE_SCORE_ACTIVE)
-    if st_label == "dry":
+    # against the scan and the person's own answers
+    result = result or {}
+    me = _own_skin(result, answers)
+    st = _metric(result, "skin_type")
+    model_label = st.get("label") if st and not st.get("low_confidence") else None
+    skin = me["label"] if me else model_label
+    acne = _usable_score(_metric(result, "acne"))
+    acne_active = acne is not None and acne >= ACNE_SCORE_ACTIVE
+    if skin == "dry" or (me and me["tight"]):
         if "drying_alcohol" in found:
-            flag("caution", "Drying alcohol high on the list - can worsen dry skin.")
+            flag("caution", "Drying alcohol in the list - can worsen dry or tight skin.")
         if "fragrance" in found:
             flag("info", "Contains fragrance - dry skin is commonly more easily irritated by it.")
         if "ceramide" in found or "humectant" in found:
             good.append({"message": "Has barrier or hydrating ingredients that suit dry skin."})
-    if st_label == "oily" or acne_active:
+    if skin in ("oily", "combination") or acne_active:
         if "heavy_oil" in found:
             flag("info", "Contains a heavy oil or ester commonly listed as pore-clogging - "
-                         "watch for new breakouts.")
+                         + ("keep it off the forehead and nose, and " if skin == "combination" else "")
+                         + "watch for new breakouts.")
         if "niacinamide" in found or "bha" in found:
             good.append({"message": "Has niacinamide or salicylic acid, which suit oily or "
                                     "breakout-prone skin."})
@@ -349,7 +421,8 @@ def check_ingredients(text: str, result: Optional[Dict[str, Any]] = None,
         "found": found,
         "flags": flags,
         "good": good,
-        "scan_used": bool(st_label or acne_active),
+        "scan_used": bool(model_label or acne is not None),
+        "answers_used": bool(me),
         "basis": "keyword match on the INCI list against common cautions; not a safety "
                  "assessment and not a full allergen check",
         "disclaimer": DISCLAIMER,

@@ -25,8 +25,8 @@ YuNet-cropped face crop from one detection pass.
 
 | Model | Architecture / input | Headline metric | Label provenance | Training set |
 |---|---|---|---|---|
-| `skin_type` | DINOv2 ViT-B/14 @224 | 90.95% val acc (3-class) | **REAL** human labels | Oily-Dry-Normal |
-| `acne` | DINOv2 ViT-B/14 @224 | 83.45% exact / 100% within-1 | **REAL** human labels | ACNE04, 1,457 imgs — at ceiling |
+| `skin_type` | DINOv2 ViT-B/14 @224 | **Withdrawn 2026-12-30:** 36.5% on 584 unseen photos. The 90.95% val acc was inflated by copies of training photos ([docs/03](docs/03-skin-type.md)); switched off in the API | **REAL** human labels | Oily-Dry-Normal |
+| `acne` | DINOv2 ViT-B/14 @224 | 83.45% exact / 100% within-1 on its own dataset. On 145 other photos it catches strong acne and misses mild acne ([docs/01](docs/01-acne-severity.md), 2026-12-30) | **REAL** human labels | ACNE04, 1,457 imgs — at ceiling |
 | `oily_regions` | U-Net++ EffNet-B4 @512 | mIoU 0.932 | **MIXED — see §1.1** | CelebAMask-HQ |
 | `age` | VOLO-d1 (MiVOLO) @224 | MAE 4.23 y | **REAL** human labels | `jangedoo/utkface-new`, 23,708 imgs |
 | `wrinkle` | U-Net++ EffNet-B4 @1024 | Dice 0.632; severity 60.5% exact / 95.5% within-1 | **REAL** human labels | `karmagames/wrinkles-dataset` (FFHQ-Wrinkle), 1,000 manual masks — **licence "Unknown" per the Kaggle API; upstream correspondence to `github.com/labhai/ffhq-wrinkle-dataset` is asserted by the uploader and unverified** |
@@ -75,8 +75,8 @@ is **unverified from here**.
    verdict** (verified in this repo at `serve/analyzer.py:412-419`; not from the research JSON):
    `oily_percentage` was `t_zone + general_oily`, i.e. every non-background pixel — *how much of the
    frame is face* — which sat in a 31–36% band on every measured face and flipped the verdict on
-   ~2pp of framing; and the dropped `skin_type_from_segmentation` disagreed with the real 90.95%
-   classifier on 3 of 5 test faces.
+   ~2pp of framing; and the dropped `skin_type_from_segmentation` disagreed with the trained
+   classifier (since withdrawn, see the table above) on 3 of 5 test faces.
 2. **Wrinkle severity is bucketed at FFHQ quartiles.** The thresholds
    `[0.003174, 0.005397, 0.008198]` are the 25/50/75th coverage percentiles of FFHQ-Wrinkle's 1,000
    annotated images. **"Severe" means top quartile of that dataset** — not a clinical grade and not
@@ -425,7 +425,9 @@ evidence.** `notebooks/03-skin-type-classification-dinov2.ipynb` saves its full 
 Epochs 1–10 run with the backbone frozen (line 331: `for p in model.backbone.parameters():
 p.requires_grad = False`) and **top out at best val acc 0.7968**. Line 344 fires at `epoch == 10`,
 the log prints *"Epoch 11: backbone unfrozen with lr=1e-5"*, and the run ends at **0.9095**.
-**Fine-tuning the backbone is worth +11.27 points on `skin_type`.** A shared frozen DINOv2 with two
+**Fine-tuning the backbone is worth +11.27 points on `skin_type`.** (Correction 2026-12-30: this
+val split held copies of training photos, so the gain may be the model memorising photos. Do not
+rely on it.) A shared frozen DINOv2 with two
 small heads is predicted to cost roughly that — 91% → ~80% — **to buy back 173.2 MB in a budget that
 already has ~510 MB free**, while removing one ~23 GFLOP pass from a budget dominated by a
 ~100–160 GFLOP segmenter. **Bad trade.**
@@ -1040,11 +1042,11 @@ to alternate-nights **with a stated reason**.
 
 | Signal | Role | Reason |
 |---|---|---|
-| `skin_type` (90.95%, REAL) | **Primary driver** | The strongest asset. |
+| `skin_type` | **Not used** (since 2026-12-30) | 36.5% on unseen photos, no better than guessing. It was the primary driver when this table was written, on the strength of an inflated 90.95%. The person's own answers to three questions now choose the moisturiser ([docs/03](docs/03-skin-type.md#what-replaced-it-three-questions)). |
 | `acne` (83.45% exact / 100% within-1, REAL) | **Primary driver** | **100% within-1 means adjacent-grade errors are the only errors** — so design rules robust across adjacent grades (0/1 → same gentle branch; 2/3 → same active branch), making the routine **invariant to the model's actual error mode.** This is the single most useful piece of engineering in the design. |
 | `wrinkle` (Dice 0.632, REAL masks) | **Secondary, coarse only** | Severity is FFHQ quartiles — treat as **binary (present / not notable)**, never as an absolute grade. |
 | `age` (MAE 4.23 y) | **DISPLAY ONLY — drives nothing** | **A 4.23-year mean error straddles any age threshold you would write, so a rule keyed on age would flip on measurement noise.** |
-| `oily_regions` | **HARD EXCLUDED from the decision path** | Proxy-label partition; its derived verdict already disagreed with the real 91% classifier on 3 of 5 test faces; its mIoU 0.932 measures fidelity to an invented rule. Anatomical overlay only. **Enforce with a unit test asserting no rule reads it.** |
+| `oily_regions` | **HARD EXCLUDED from the decision path** | Proxy-label partition; its derived verdict disagreed with the skin-type classifier on 3 of 5 test faces; its mIoU 0.932 measures fidelity to an invented rule. Anatomical overlay only. **Enforce with a unit test asserting no rule reads it.** |
 
 **Baseline vs conditional.** The baseline routine — **gentle cleanser, moisturiser, daily
 broad-spectrum SPF — requires no model output whatsoever** and is sound for everyone. Emit it

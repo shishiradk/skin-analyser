@@ -204,6 +204,7 @@ def rate_limit(request: Request) -> None:
 # The live camera guide polls ~1-2 times a second while the preview is open. It is cheap (face
 # detection only, no model, no queue), so it gets its own, much larger budget instead of eating
 # the scan limit - otherwise a minute of framing would lock a person out of the scan itself.
+# POST /v2/routine runs no model either and shares this budget, so changing an answer never does.
 _precheck_limiter = SlidingWindow(config.PRECHECK_RATE_PER_MINUTE)
 
 
@@ -212,7 +213,7 @@ def precheck_rate_limit(request: Request) -> None:
     if wait is not None:
         raise HTTPException(
             status_code=429,
-            detail=f"Too many preview frames - limit is {config.PRECHECK_RATE_PER_MINUTE}/min.",
+            detail=f"Too many requests - limit is {config.PRECHECK_RATE_PER_MINUTE}/min.",
             headers={"Retry-After": str(int(wait) + 1)},
         )
 

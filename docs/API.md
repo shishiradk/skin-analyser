@@ -67,6 +67,8 @@ Do not retry a pending scan by submitting again. Keep polling the `scan_id` you 
 Multipart form. Field `file` = the image (JPEG or PNG; the phone's camera JPEG is fine).
 Optional form field `subject_id` (any string you choose, e.g. a UUID you generate per user)
 — pass it if you want history for that person. **No image is ever stored, only scores.**
+Optional form field `skin_answers` (JSON text) = the person's answers to the three
+[skin questions](#get-v2skin-questions); the routine is then built with them.
 
 ```json
 {
@@ -80,7 +82,7 @@ Optional form field `subject_id` (any string you choose, e.g. a UUID you generat
 
 Limits: 12 MB, 50 megapixels. Send a photo, not a raw capture.
 
-Errors: `400` not an image · `413` too big · `503` no models loaded (server misconfigured).
+Errors: `400` not an image, or `skin_answers` is malformed · `413` too big · `503` no models loaded (server misconfigured).
 
 ### `GET /v2/scans/{scan_id}`
 
@@ -173,13 +175,60 @@ the photo the shutter will take. Runs face detection and the geometric and light
 Show `hint` (one instruction at a time) and enable or highlight the shutter when `ready` is
 true. Call it about 1-2 times a second, one request in flight at a time.
 
+### `GET /v2/skin-questions`
+
+Three optional questions that replace a skin type read from the photo. No key needed. Show the
+`text` from here instead of copying it into the app, so a wording fix needs no app update.
+
+```json
+{ "questions": [
+    { "id": "tight_after_washing", "text": "About 30 minutes after washing, with nothing on your face, does your skin feel tight or flaky?" },
+    { "id": "forehead_nose_shiny", "text": "By midday, do your forehead and nose look shiny or feel greasy?" },
+    { "id": "cheeks_shiny",        "text": "Do your cheeks get shiny or greasy too?" } ],
+  "answers": ["yes", "no", "not_sure"],
+  "note": "A rough guide from your own answers, not a measurement. ..." }
+```
+
+Send the answers back as `skin_answers`: an object of question id to answer, such as
+`{"tight_after_washing": "no", "forehead_nose_shiny": "yes", "cheeks_shiny": "no"}`. Leave out
+what the person skipped. An unknown answer is a `400`; an unknown question id is ignored.
+
+The server never writes the answers to disk: they are not in subject history, exports or
+accounts. If the app keeps them on the phone, "Delete my data" should remove them too.
+
+### `POST /v2/routine`
+
+Rebuilds the routine when the person answers or changes the questions, without a new scan. No
+model runs, nothing is stored, and it does not use up the scan limit (it shares the 150/min
+budget of `/v2/precheck`).
+
+```json
+{ "skin_answers": { "tight_after_washing": "yes", "forehead_nose_shiny": "no", "cheeks_shiny": "no" },
+  "scan_id": "7b57dd6efe014484a1831faceac2e942",
+  "result": { "...": "the v2 result the app saved, without `overlays`" } }
+```
+
+→ `200 { "recommendations": { … } }`, the same object as in the scan result. Replace the one you
+have with it.
+
+- The server holds a scan for 30 minutes. While it does, `scan_id` is enough.
+- After that, send the `result` you saved. Only `face_detected`, `image_quality.usable` and the
+  `acne` and `wrinkle` metrics are read from it. Send both and the held scan is used when it is
+  still there. A score that is missing from it is listed in `not_used`.
+- Leave `skin_answers` out and the answers sent with that scan are used. Send `{}` when the person
+  has removed theirs. A saved `result` brings no answers of its own.
+- Errors: `400` malformed answers, or a `result` that is not a v2 result · `404` the scan has expired
+  or failed and no `result` was sent · `409` the scan is still running, ask again when it is ready ·
+  `413` body over 64 KB (leave `overlays` out) · `415` not JSON · `429`.
+
 ### `POST /v2/ingredients/check`
 
 JSON body `{"ingredients": "<INCI list>", "routine": "<optional: what they already use>",
-"scan_id": "<optional>"}`. Returns `flags` (`caution` / `info`), `good`, the ingredient classes
-it recognised, and whether the scan was used. With a `scan_id` still held (30 min), cautions
-are tailored to that scan's skin type and breakout score. A keyword match against common
-cautions, not a safety or allergen assessment.
+"scan_id": "<optional>", "skin_answers": {<optional>}}`. Returns `flags` (`caution` / `info`),
+`good`, the ingredient classes it recognised, and what it was checked against: `scan_used` and
+`answers_used`. With a `scan_id` still held (30 min), cautions are tailored to that scan's breakout
+score; with `skin_answers`, to dry, oily or combination skin. Leave `skin_answers` out and the answers
+sent with that scan are used; send `{}` when the person has removed theirs. A keyword match against common cautions, not a safety or allergen assessment.
 
 ### `GET /v2/metrics`
 
@@ -199,7 +248,7 @@ measure. Good source for an "About" screen.
   "schema_version": "2.0",
   "face_detected": true,
   "image_quality": { … },
-  "metrics": [ … 5 entries … ],
+  "metrics": [ … ],
   "models": { … },
   "missing_models": [],
   "disclaimer": "Research demo. Not a medical device and not medical advice. Cosmetic appearance signals only - no diagnosis is offered or implied."
@@ -227,7 +276,10 @@ for the user ("Move closer", "Face the camera straight on") — show the hints o
 failed as retake guidance. `usable: false` means the scores are unreliable: still show them if
 you like, but say so, and offer a retake.
 
-### `metrics` — five entries, matched by `id`
+### `metrics` — a list, matched by `id`
+
+`acne`, `wrinkle`, `age` and `t_zone`, plus rule-based ones such as `skin_tone`. An entry can be
+missing (a model did not run, or a check could not be made), so never read them by position.
 
 Every entry has `id`, `name` (display label), `type`, `label_provenance`, `basis`. The rest
 depends on `type`. **Switch on `type`, not on `id`** — that way a new metric renders without
@@ -260,7 +312,12 @@ skinned user is the single most likely complaint you will get; this is how you a
 because that scale does start at `none`. When `low_confidence` is true, soften the display
 (e.g. "possibly mild").
 
-**`type: "classification"`** — `skin_type`
+**`type: "classification"`** — `skin_type`, **off by default**
+
+Since 2026-12-30 the API leaves `skin_type` out of every response, because the model was right only
+36.5% of the time on photos it had never seen. Clients must treat it as optional. `GET /v2/metrics`
+lists it under `withheld` with the reason. `SKIN_TYPE_ENABLED=1` on the server turns it back on, and
+then it looks like this:
 
 ```json
 { "id": "skin_type", "name": "Skin type", "type": "classification",
@@ -308,8 +365,8 @@ error and the UI should be too. `uncertainty` changes with the predicted age (�
   "measures": "anatomical T-zone region (oil-prone by dermatological convention); NOT a measurement of oil, sebum or shine" }
 ```
 
-This is **geometry, not oiliness** — read the `measures` string. For "is my skin oily", use
-`skin_type`. If you have nothing to draw with it, it is fine to not display it.
+This is **geometry, not oiliness** — read the `measures` string. No field in this API says
+whether skin is oily. If you have nothing to draw with it, it is fine to not display it.
 
 ### `recommendations`
 
@@ -325,8 +382,18 @@ A routine and ingredient suggestions derived from the envelope (rules in
   "ingredients": [{"id": "salicylic_acid", "evidence": "moderate", "role": "...",
                    "because": "breakout score 42/100 (moderate)", "from_metric": "acne"}],
   "not_used": [{"metric": "wrinkle", "reason": "coverage sat on a severity-band edge ..."}],
-  "refer": null, "products": [], "product_source": null, "disclaimer": "..." }
+  "refer": null, "products": [], "product_source": null, "disclaimer": "...",
+  "skin_type": { "label": "combination", "because": "you said your forehead and nose get shiny but your cheeks do not",
+                 "tight": false, "source": "self_report", "answers": { "...": "..." }, "note": "..." } }
 ```
+
+- `skin_type` comes from the person's own answers, never from the photo. It is `null` when nothing
+  was answered. Its `label` is `oily`, `combination`, `dry`, `normal`, or `null` when the answers
+  do not point to one type: then say "not clear from your answers" and do not guess. An ingredient
+  chosen because of the answers has `from_metric: "self_report"`. (Not the same thing as the
+  `skin_type` *metric* above, which is the switched-off photo model.)
+- `when` on a step can say where it goes, such as "on your cheeks and any dry spots; skip the
+  forehead and nose". Always show it.
 
 - `status: "retake"` when the photo failed the quality gate: nothing is suggested from it.
 - A metric with `low_confidence` is never used; it is listed in `not_used` instead.
@@ -340,7 +407,7 @@ with `format=raw`.
 
 ### Confidence fields
 
-- `skin_type` and `acne` carry `margin` (top-1 minus top-2 probability) and `calibration`
+- `acne` (and `skin_type`, when on) carries `margin` (top-1 minus top-2 probability) and `calibration`
   (`calibrated`, `temperature`, `basis`). Until a temperature has been fitted with
   `eval/calibrate.py`, `calibrated` is false and the probabilities are the raw softmax.
 - `wrinkle.low_confidence` now means the coverage sits within ~20% of a severity-band edge,
@@ -359,7 +426,7 @@ load — normally empty.
 ### `overlays` — the face map
 
 Where the two segmentation models found their regions, ready to draw on the user's photo.
-Breakouts and skin type are whole-face grades with no location, so they have no layer.
+Breakouts are a whole-face grade with no location, so they have no layer.
 
 ```json
 "overlays": {
@@ -372,7 +439,7 @@ Breakouts and skin type are whole-face grades with no location, so they have no 
     { "id": "face_rest", "label": "Rest of face", "source": "oily_seg", "...": "...", "default_on": false }
   ],
   "skipped": {},
-  "no_map": ["skin_type", "acne"]
+  "no_map": ["acne"]
 }
 ```
 

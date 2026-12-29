@@ -3,6 +3,7 @@
  *   live capture guide   camera preview -> POST /v2/precheck ~1.5x a second -> one hint + oval
  *   progress tracking    opt-in subject id on this device, diary tags, trends vs noise band
  *   routine              AM/PM routine and ingredients from the scan, with the reason for each
+ *   skin questions       three optional answers that choose the moisturiser (serve/skin_quiz.py)
  *   ingredient check     paste a product's INCI list, checked against this scan
  *   report               download a self-contained HTML report of this scan
  *
@@ -18,7 +19,7 @@
   }
   function apiHeaders(extra) {
     var h = extra || {};
-    try { var k = localStorage.getItem("skin_api_key"); if (k) h["X-API-Key"] = k; } catch (e) {}
+    try { var k = sessionStorage.getItem("skin_api_key"); if (k) h["X-API-Key"] = k; } catch (e) {}
     return h;
   }
   function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} return null; }
@@ -60,6 +61,16 @@
     ".trend svg{grid-column:1/-1;width:100%;height:64px;display:block}",
     ".delta{font-family:var(--mono);font-size:12px;padding:2px 8px;border-radius:99px;background:var(--surface-3);color:var(--text-2)}",
     ".delta.better{background:var(--pass-soft);color:var(--pass)} .delta.worse{background:var(--fail-soft);color:var(--fail)}",
+    ".quiz-q{border:0;margin:14px 0 0;padding:0;min-width:0}",
+    ".quiz-q legend{padding:0;margin-bottom:8px;font-size:14px;font-weight:600}",
+    ".pick{position:relative;display:inline-flex}",
+    ".pick input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}",
+    ".pick .tagbtn{display:inline-flex;align-items:center;min-height:44px;padding:0 17px;font-size:13.5px}",
+    ".pick input:checked+.tagbtn{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}",
+    ".pick input:focus-visible+.tagbtn{outline:3px solid var(--accent);outline-offset:2px}",
+    /* high-contrast mode drops our colours, so a chosen button takes the system's own */
+    "@media (forced-colors:active){.pick input:checked+.tagbtn,.tagbtn[aria-pressed=true]{forced-color-adjust:none;",
+    "  background:Highlight;color:HighlightText;border-color:Highlight}}",
     ".xcard textarea{width:100%;min-height:84px;border:1px solid var(--border-strong);border-radius:10px;padding:10px;",
     "  font:13px/1.45 var(--mono);background:var(--surface-2);color:var(--text);resize:vertical}",
     ".flag{font-size:13px;padding:8px 10px;border-radius:9px;margin-top:8px}",
@@ -165,7 +176,16 @@
   }
   renderTrackBox();
 
+  /* The answers live only in this page's memory. A new photo may be of someone else, so it
+     starts without them; "Run again" sends them with the scan. `answers` is what is ticked now,
+     `used` is what the routine on screen was built from. */
+  var quiz = window.SKIN_QUIZ, answers = {}, used = {};
+  document.addEventListener("skin:photo", function () { answers = {}; });
+
   document.addEventListener("skin:submit", function (e) {
+    last = null;                                 /* late replies about the old result are ignored */
+    used = Object.assign({}, answers);
+    if (Object.keys(used).length) e.detail.form.append("skin_answers", JSON.stringify(used));
     if (!tracking()) return;
     e.detail.form.append("subject_id", subjectId(true));
     var tags = Object.keys(picked).filter(function (k) { return picked[k]; });
@@ -183,16 +203,72 @@
     last = e.detail;
     var x = $("extras"); if (!x) return;
     x.innerHTML =
-      '<h2 style="margin:22px 0 9px">Your routine</h2><div class="stack" id="x-routine"></div>' +
+      '<h2 style="margin:22px 0 9px">Your routine</h2>' +
+      (quiz && last.recommendations && last.recommendations.status === "ok" ? '<form class="xcard" id="x-quiz" style="margin-bottom:14px"></form>' : '') +
+      '<div class="stack" id="x-routine"></div>' +
       (tracking() ? '<h2 style="margin:22px 0 9px">Progress</h2><div class="xcard" id="x-progress"><p class="tiny muted">Loading your history...</p></div>' : '') +
       '<h2 style="margin:22px 0 9px">Check a product</h2><div class="xcard" id="x-ing"></div>' +
       '<div class="row" style="margin-top:14px"><button class="btn ghost small" id="x-report">Download report</button></div>';
+    renderQuiz();
     renderRoutine(last.recommendations);
     renderIngredientBox();
     $("x-report").addEventListener("click", downloadReport);
     if (tracking()) loadProgress();
     picked = {}; renderTrackBox();
   });
+
+  /* ---- skin questions ---- */
+  function quizStatus() {
+    if (JSON.stringify(answers) !== JSON.stringify(used)) return "Press \u201cUpdate my routine\u201d to use your new answers.";
+    var r = last.recommendations, s = r && r.skin_type; if (!s) return "";
+    if (s.label) return "The routine below is for " + s.label + " skin, because " + s.because + ".";
+    return "Your answers do not point to one skin type, so the routine below " +
+      (r.ingredients.some(function (i) { return i.from_metric === s.source; }) ? "only uses that your skin feels tight."
+                                                                               : "does not depend on one.");
+  }
+  function renderQuiz() {
+    var el = $("x-quiz"); if (!el) return;
+    el.innerHTML = '<h3>Fit it to your skin</h3><p class="tiny muted">Optional. A photo cannot show how your skin ' +
+      'feels, so your answers choose the moisturiser.</p>' +
+      quiz.questions.map(function (q) {
+        return '<fieldset class="quiz-q"><legend>' + esc(q.text) + '</legend><div class="tags">' +
+          [["yes", "Yes"], ["no", "No"], ["not_sure", "Not sure"]].map(function (a) {
+            return '<label class="pick"><input type="radio" name="' + esc(q.id) + '" value="' + a[0] + '"' +
+              (answers[q.id] === a[0] ? " checked" : "") + '><span class="tagbtn">' + a[1] + '</span></label>';
+          }).join("") + '</div></fieldset>';
+      }).join("") +
+      '<button class="btn small" id="quiz-go" style="margin-top:16px">Update my routine</button>' +
+      '<p id="quiz-status" role="status" style="font-size:13.5px;margin-top:10px">' + esc(quizStatus()) + '</p>' +
+      '<p class="note">' + esc(quiz.note) + ' Your answers are not saved.</p>';
+    el.addEventListener("change", function (e) {
+      answers[e.target.name] = e.target.value;
+      $("quiz-status").textContent = quizStatus();
+    });
+    el.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var btn = $("quiz-go"), out = $("quiz-status"), scan = last, sent = Object.assign({}, answers);
+      if (!Object.keys(answers).length) { out.textContent = "Choose at least one answer first."; return; }
+      btn.disabled = true; out.textContent = "Updating your routine...";
+      fetch("/v2/routine", {
+        method: "POST", headers: apiHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ scan_id: scan.scan_id, skin_answers: sent })
+      }).then(function (r) {
+        if (r.ok) return r.json();
+        throw new Error(r.status === 404 ? "This scan has expired. Press \u201cRun again\u201d below to use your answers."
+          : r.status === 429 ? "Too many requests. Wait a minute, then try again."
+          : "The routine could not be updated. Try again in a moment.");
+      }, function () { throw new Error("Could not reach the server, so your routine has not changed."); }).then(function (d) {
+        if (last !== scan) return;                 /* a new scan started meanwhile */
+        last.recommendations = d.recommendations; used = sent;
+        renderRoutine(d.recommendations);
+        out.textContent = quizStatus();
+      }).catch(function (err) { out.textContent = err.message; }).then(function () {
+        btn.disabled = false;
+        /* the browser drops the focus of a disabled button; give it back unless it has moved on */
+        if (document.activeElement === document.body) btn.focus({ preventScroll: true });
+      });
+    });
+  }
 
   function evidence(ev) { return '<span class="ev ' + esc(ev) + '">' + esc(ev) + '</span>'; }
 
@@ -232,7 +308,7 @@
   function renderIngredientBox() {
     var el = $("x-ing"); if (!el) return;
     el.innerHTML = '<p class="tiny muted" style="margin-bottom:8px">Paste the ingredient list from a product label. ' +
-      'It is checked against this scan and, if you add it, what you already use.</p>' +
+      'It is checked against this scan, your answers above and, if you add it, what you already use.</p>' +
       '<textarea id="ing-text" placeholder="Aqua, Glycerin, Niacinamide, Salicylic Acid, ..."></textarea>' +
       '<details style="margin-top:8px"><summary class="tiny muted" style="cursor:pointer">Add what you already use (optional)</summary>' +
       '<textarea id="ing-routine" style="margin-top:6px" placeholder="e.g. Retinol serum: Aqua, Retinol, ..."></textarea></details>' +
@@ -242,7 +318,7 @@
       var btn = this; btn.disabled = true;
       fetch("/v2/ingredients/check", {
         method: "POST", headers: apiHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ ingredients: t, routine: $("ing-routine").value, scan_id: last && last.scan_id })
+        body: JSON.stringify({ ingredients: t, routine: $("ing-routine").value, scan_id: last && last.scan_id, skin_answers: used })
       }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (r) {
         btn.disabled = false;
         var o = $("ing-out");
@@ -338,6 +414,7 @@
     var d = last.raw || {}, r = last.recommendations, q = d.image_quality || {}, rows = [];
     function row(k, v) { rows.push('<tr><th>' + esc(k) + '</th><td>' + v + '</td></tr>'); }
     if (d.skin_type) row("Skin type", esc(d.skin_type.label) + " (" + Math.round(d.skin_type.confidence * 100) + "% confidence)");
+    if (r && r.skin_type) row("Skin type (your answers)", esc(r.skin_type.label || "not clear"));
     if (d.acne && d.acne.probabilities) {
       var o = ["mild", "moderate", "severe", "very_severe"], ex = 0;
       o.forEach(function (k, i) { ex += (d.acne.probabilities[k] || 0) * i; });

@@ -21,7 +21,8 @@ jobs:
       - name: Install the locked production runtime and test tools
         run: |
           pip install --quiet --require-hashes --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.lock
-          pip install --quiet pytest==9.1.1 httpx==0.28.1
+          # playwright drives the Chrome that is already on the runner (tests/test_skin_quiz_page.py)
+          pip install --quiet pytest==9.1.1 httpx==0.28.1 playwright==1.65.3
       - name: Run tests
         run: python -m pytest tests/ -q -p no:cacheprovider
       - name: Camera capture checks
