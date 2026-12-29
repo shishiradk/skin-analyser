@@ -5,6 +5,7 @@ import '../state/app_state.dart';
 import '../state/reminders.dart';
 import '../theme/skin_theme.dart';
 import '../widgets/common.dart';
+import 'policy_screen.dart';
 
 /// Server address and key (API.md: both are settings, the key may be rotated), reminders,
 /// history choices, and "Delete my data" (stores require one when history is kept).
@@ -235,8 +236,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onPressed: _delete,
             child: const Text('Delete my data'),
           ),
-          const SizedBox(height: 24),
-          const Text('Photos are analysed in memory and never stored, on the phone or the server.', style: SkinText.caption),
+          const SizedBox(height: 16),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Policy'),
+            subtitle: const Text('Your photo, your data and how far to trust a result.'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PolicyScreen())),
+          ),
         ]),
       ),
     );

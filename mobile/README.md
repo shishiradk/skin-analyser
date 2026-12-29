@@ -48,13 +48,16 @@ turns it on; it is stored under a random id made on the phone.
 
 - Metrics render by `type`, never by `id`; unknown types are skipped.
 - `category` is shown, never `grade_label`; `low_confidence` softens the word ("Possibly mild").
-- Every result has its band as a word (Fine, Some care, Info, Beta) and its confidence;
-  "About this result" shows where the labels came from.
+- Every result has its band as a word (Fine, Some care, Info, Beta) and its confidence.
+- How each check works, its limits, privacy and when to see a doctor are in one policy page
+  (`lib/screens/policy_screen.dart`). It is accepted once before the camera can open, and stays
+  readable in Settings. Raise `AppState.policyVersion` when a change needs a new yes. The result
+  pages do not repeat it; a severe breakout score still shows the server's advice to see a doctor.
 - No composite skin score. Skin type, age, tone and T-zone are Info, not verdicts.
 - Beta checks sit on their own screen and never feed the routine.
 - A photo that fails the quality gate shows the retake hints and builds no routine.
 - Progress compares changes with the noise band (placeholders until repeat photos are measured).
-- The disclaimer is on every results screen.
+- The short disclaimer is on the main results screen only.
 
 ## Tests
 

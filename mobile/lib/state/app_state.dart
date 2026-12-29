@@ -31,6 +31,11 @@ class AppState extends ChangeNotifier {
   String apiKey = '';
   bool onboarded = false;
 
+  /// The policy text a person has to accept before anything else opens. Raise it to ask again.
+  static const policyVersion = 1;
+  int _acceptedPolicy = 0;
+  bool get policyAccepted => _acceptedPolicy >= policyVersion;
+
   /// Metric ids the person picked in "About you"; they only reorder results.
   List<String> focus = [];
   String? sunReaction;
@@ -61,6 +66,7 @@ class AppState extends ChangeNotifier {
     baseUrl = p.getString('baseUrl') ?? defaultBaseUrl;
     apiKey = p.getString('apiKey') ?? '';
     onboarded = p.getBool('onboarded') ?? false;
+    _acceptedPolicy = p.getInt('acceptedPolicy') ?? 0;
     focus = p.getStringList('focus') ?? [];
     sunReaction = p.getString('sunReaction');
     keepHistory = p.getBool('keepHistory') ?? true;
@@ -117,6 +123,12 @@ class AppState extends ChangeNotifier {
     await _prefs.setStringList('focus', focus);
     if (sunReaction != null) await _prefs.setString('sunReaction', sunReaction);
     await _prefs.setBool('onboarded', true);
+    notifyListeners();
+  }
+
+  Future<void> acceptPolicy() async {
+    _acceptedPolicy = policyVersion;
+    await _prefs.setInt('acceptedPolicy', policyVersion);
     notifyListeners();
   }
 

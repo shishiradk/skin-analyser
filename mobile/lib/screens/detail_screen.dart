@@ -20,8 +20,8 @@ Set<String> layersFor(ScanResult r, Metric m) {
   return {for (final l in o.layers) if (l.source == source && (m.id != 't_zone' || l.id == 't_zone')) l.id};
 }
 
-/// Design: AppDetail. One metric: map, value with confidence, scale, what helps, where the
-/// labels came from, and when to see a dermatologist.
+/// Design: AppDetail. One metric: map, value with confidence, scale and what helps. How a check
+/// works, its limits and when to see a doctor are in the policy the person accepted.
 class DetailScreen extends StatelessWidget {
   const DetailScreen({super.key, required this.result, required this.metric});
   final ScanResult result;
@@ -34,8 +34,6 @@ class DetailScreen extends StatelessWidget {
     final layers = layersFor(result, metric);
     final layer = result.overlays?.layers.where((l) => layers.contains(l.id)).firstOrNull;
     final helps = result.recommendations.forMetric(metric.id);
-    final card = result.card(metric.id) ?? const {};
-    final provenance = result.provenanceFor(metric);
     final notUsed = result.recommendations.notUsed.where((n) => n.startsWith('${metric.id}:')).toList();
 
     return Scaffold(
@@ -89,52 +87,10 @@ class DetailScreen extends StatelessWidget {
               ]),
             ),
           ],
-          const SizedBox(height: 12),
-          SkinCard(
-            radius: SkinRadius.m,
-            padding: EdgeInsets.zero,
-            child: Theme(
-              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-              child: ExpansionTile(
-                title: const Text('About this result', style: SkinText.label),
-                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                expandedCrossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (provenance != null) _about('Labels', provenance),
-                  if (card['validation'] is String) _about('Checked', card['validation'] as String),
-                  if (metric.basis != null) _about('How it is measured', metric.basis!),
-                  if (metric.measures != null) _about('What it measures', metric.measures!),
-                  if (card['limits'] is String) _about('Limits', card['limits'] as String),
-                  if (metric.raw['uncertainty_basis'] is String) _about('± comes from', metric.raw['uncertainty_basis'] as String),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(color: SkinColors.alertBg, borderRadius: BorderRadius.circular(SkinRadius.s)),
-            child: Text(
-              metric.id == 'acne'
-                  ? 'Painful lumps, scarring or a sudden change: please see a dermatologist.'
-                  : 'Anything painful, spreading or changing fast: please see a dermatologist.',
-              style: SkinText.caption.copyWith(color: SkinColors.alertInk),
-            ),
-          ),
-          const SizedBox(height: 12),
-          DisclaimerNote(result.disclaimer),
         ]),
       ),
     );
   }
-
-  static Widget _about(String title, String text) => Padding(
-        padding: const EdgeInsets.only(top: 8),
-        child: Text.rich(TextSpan(children: [
-          TextSpan(text: '$title: ', style: SkinText.caption.copyWith(fontWeight: FontWeight.w600, color: SkinColors.inkSoft)),
-          TextSpan(text: text, style: SkinText.caption.copyWith(color: SkinColors.inkSoft)),
-        ])),
-      );
 
   List<Widget> _scale(Metric m) {
     switch (m.type) {
@@ -183,7 +139,6 @@ class DetailScreen extends StatelessWidget {
         final r = (m.raw['range_degrees'] as List).whereType<num>().toList();
         return [
           if (r.length == 2) Text('ITA ${r[0].round()}° to ${r[1].round()}° across cheeks and chin.', style: SkinText.caption),
-          if (!m.validated) const Text('A colour descriptor, not a score. Not yet checked against people\'s own ratings.', style: SkinText.caption),
         ];
       default:
         return const [];
@@ -248,9 +203,6 @@ class _FaceMapScreenState extends State<FaceMapScreen> {
               title: Text(l.label, style: SkinText.label),
               subtitle: l.percent == null ? null : Text('${l.percent!.toStringAsFixed(1)}%', style: SkinText.caption),
             ),
-          const SizedBox(height: 8),
-          const Text('Breakouts and skin type are whole-face grades, so they have no layer. The T-zone layer is anatomy, not oil.',
-              style: SkinText.caption),
         ]),
       ),
     );
@@ -270,15 +222,6 @@ class BetaScreen extends StatelessWidget {
         child: ListView(padding: const EdgeInsets.fromLTRB(20, 12, 20, 24), children: [
           const BackHeader(title: 'Beta checks'),
           const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(color: SkinColors.betaBg, borderRadius: BorderRadius.circular(SkinRadius.s)),
-            child: Text(
-              'These are measurements of this photo, not grades. They have not been checked against people\'s own ratings yet, and they never change your routine.',
-              style: SkinText.caption.copyWith(color: SkinColors.betaInk),
-            ),
-          ),
-          const SizedBox(height: 12),
           for (final r in rows) ...[
             SkinCard(
               radius: SkinRadius.m,
@@ -291,8 +234,6 @@ class BetaScreen extends StatelessWidget {
                 Text(r.value, style: SkinText.bodyL),
                 if (r.metric.value != null && r.metric.unit != null)
                   Text('${r.metric.value!.toStringAsFixed(1)} ${r.metric.unit}', style: SkinText.caption),
-                if (r.metric.measures != null) ...[const SizedBox(height: 6), Text(r.metric.measures!, style: SkinText.caption)],
-                if (r.metric.limits != null) ...[const SizedBox(height: 4), Text('Limits: ${r.metric.limits!}', style: SkinText.caption)],
               ]),
             ),
             const SizedBox(height: 10),
@@ -313,7 +254,6 @@ class BetaScreen extends StatelessWidget {
             ),
             const SizedBox(height: 10),
           ],
-          DisclaimerNote(result.disclaimer),
         ]),
       ),
     );

@@ -12,7 +12,9 @@ import 'package:skin_analyser/main.dart';
 import 'package:skin_analyser/screens/analysing_screen.dart';
 import 'package:skin_analyser/screens/detail_screen.dart';
 import 'package:skin_analyser/screens/home_screen.dart';
+import 'package:skin_analyser/screens/home_shell.dart';
 import 'package:skin_analyser/screens/ingredients_screen.dart';
+import 'package:skin_analyser/screens/policy_screen.dart';
 import 'package:skin_analyser/screens/progress_screen.dart';
 import 'package:skin_analyser/screens/results_screen.dart';
 import 'package:skin_analyser/screens/routine_screen.dart';
@@ -30,8 +32,9 @@ final requests = <String>[];
 http.Response jsonRes(Object body, [int status = 200]) =>
     http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json'});
 
+/// The policy counts as accepted unless a test says otherwise.
 Future<AppState> makeState({Map<String, Object> prefs = const {}, Handler? handler}) async {
-  SharedPreferences.setMockInitialValues(prefs);
+  SharedPreferences.setMockInitialValues({'acceptedPolicy': AppState.policyVersion, ...prefs});
   final p = await SharedPreferences.getInstance();
   requests.clear();
   return AppState(p,
@@ -73,6 +76,48 @@ Future<void> settle(WidgetTester t, [int frames = 20]) async {
 }
 
 void main() {
+  testWidgets('the policy is accepted once, before anything else opens', (t) async {
+    phone(t);
+    final s = await makeState(prefs: {'acceptedPolicy': 0});
+    await t.pumpWidget(SkinAnalyserApp(state: s));
+    expect(find.byType(PolicyScreen), findsOneWidget);
+    expect(find.text('Get started'), findsNothing);
+    await scrollTo(t, find.textContaining('See a dermatologist'));
+    expect(find.text('Accept and continue'), findsOneWidget, reason: 'the button stays in view while reading');
+    await t.tap(find.text('Accept and continue'));
+    await t.pumpAndSettle();
+    expect(find.byType(PolicyScreen), findsNothing);
+    expect(find.text('Get started'), findsOneWidget);
+
+    // a restart reads the saved answer and does not ask again
+    expect(AppState(await SharedPreferences.getInstance()).policyAccepted, isTrue);
+  });
+
+  testWidgets('someone who already uses the app is asked once too, and again only for a newer policy', (t) async {
+    phone(t);
+    final s = await makeState(prefs: {'onboarded': true, 'acceptedPolicy': AppState.policyVersion - 1});
+    await t.pumpWidget(SkinAnalyserApp(state: s));
+    expect(find.byType(PolicyScreen), findsOneWidget);
+    expect(find.byType(HomeShell), findsNothing);
+    await t.tap(find.text('Accept and continue'));
+    await t.pumpAndSettle();
+    expect(find.byType(HomeShell), findsOneWidget);
+  });
+
+  testWidgets('settings opens the policy to read, with a way back and nothing to accept', (t) async {
+    phone(t);
+    final s = await makeState(prefs: {'onboarded': true});
+    await t.pumpWidget(wrap(s, const SettingsScreen()));
+    await scrollTo(t, find.text('Policy'));
+    await t.tap(find.text('Policy'));
+    await t.pumpAndSettle();
+    expect(find.byType(PolicyScreen), findsOneWidget);
+    expect(find.text('Accept and continue'), findsNothing);
+    await t.tap(find.byIcon(Icons.arrow_back_ios_new).last);
+    await t.pumpAndSettle();
+    expect(find.byType(PolicyScreen), findsNothing);
+  });
+
   testWidgets('first run: welcome, three questions, then the app', (t) async {
     phone(t);
     final s = await makeState();
@@ -182,11 +227,9 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byType(DetailScreen), findsOneWidget);
     expect(find.text('What helps'), findsNothing, reason: 'a clear score gets no acne actives');
-    await t.tap(find.text('About this result'));
-    await t.pumpAndSettle();
-    expect(find.textContaining('ACNE04'), findsWidgets);
-    await scrollTo(t, find.textContaining('please see a dermatologist'));
-    expect(find.textContaining('please see a dermatologist'), findsOneWidget);
+    for (final moved in ['About this result', 'ACNE04', 'dermatologist', 'Research demo']) {
+      expect(find.textContaining(moved), findsNothing, reason: 'explained once, in the policy');
+    }
     await back(t);
     await t.pumpAndSettle();
 

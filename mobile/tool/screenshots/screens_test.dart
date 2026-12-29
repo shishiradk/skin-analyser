@@ -19,6 +19,7 @@ import 'package:skin_analyser/screens/camera_screen.dart';
 import 'package:skin_analyser/screens/detail_screen.dart';
 import 'package:skin_analyser/screens/home_shell.dart';
 import 'package:skin_analyser/screens/ingredients_screen.dart';
+import 'package:skin_analyser/screens/policy_screen.dart';
 import 'package:skin_analyser/screens/profile_screen.dart';
 import 'package:skin_analyser/screens/welcome_screen.dart';
 import 'package:skin_analyser/state/app_state.dart';
@@ -47,7 +48,7 @@ void main() {
   Future<void> setup(WidgetTester t) async {
     t.view.physicalSize = const Size(390 * 2, 844 * 2);
     t.view.devicePixelRatio = 2;
-    SharedPreferences.setMockInitialValues({'onboarded': true});
+    SharedPreferences.setMockInitialValues({'onboarded': true, 'acceptedPolicy': AppState.policyVersion});
     final p = await SharedPreferences.getInstance();
     state = AppState(p,
         clientFactory: (u, k) => SkinApiClient(
@@ -78,6 +79,10 @@ void main() {
     await expectLater(find.byType(MaterialApp), matchesGoldenFile('out/$name.png'));
   }
 
+  testWidgets('00 policy', (t) async {
+    await setup(t);
+    await shot(t, '00-policy', PolicyScreen(onAccept: () {}));
+  });
   testWidgets('01 welcome', (t) async {
     await setup(t);
     await shot(t, '01-welcome', const WelcomeScreen());

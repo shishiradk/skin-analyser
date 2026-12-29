@@ -106,7 +106,6 @@ class _RoutineScreenState extends State<RoutineScreen> {
             ),
             const SizedBox(height: 10),
           ],
-          if (rec.disclaimer != null) Text(rec.disclaimer!, style: SkinText.caption.copyWith(fontSize: 12)),
         ],
         const SizedBox(height: 6),
         TextButton(

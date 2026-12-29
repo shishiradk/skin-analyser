@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'screens/home_shell.dart';
+import 'screens/policy_screen.dart';
 import 'screens/welcome_screen.dart';
 import 'state/app_state.dart';
 import 'theme/skin_theme.dart';
@@ -32,6 +33,9 @@ class _Root extends StatelessWidget {
   const _Root();
 
   @override
-  Widget build(BuildContext context) =>
-      AppScope.of(context).onboarded ? HomeShell(key: HomeShell.shellKey) : const WelcomeScreen();
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    if (!s.policyAccepted) return PolicyScreen(onAccept: s.acceptPolicy);
+    return s.onboarded ? HomeShell(key: HomeShell.shellKey) : const WelcomeScreen();
+  }
 }
