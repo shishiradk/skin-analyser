@@ -170,14 +170,15 @@ class SkinApiClient {
       _send(() => _http.post(_u(path), headers: {..._headers, 'Content-Type': 'application/json'}, body: jsonEncode(body)));
 
   /// POST /v2/ingredients/check. With a scan id still held (30 min) cautions are tailored, and
-  /// with skin answers they also fit the person's own skin type.
+  /// with skin answers they also fit the person's own skin type. Empty answers are sent too: left
+  /// out, the server would use the ones that came with the scan, which may since be removed.
   Future<IngredientCheck> checkIngredients(String ingredients,
           {String? routine, String? scanId, Map<String, String> skinAnswers = const {}}) async =>
       IngredientCheck.fromJson(await _postJson('/v2/ingredients/check', {
         'ingredients': ingredients,
         if (routine != null && routine.isNotEmpty) 'routine': routine,
         'scan_id': ?scanId,
-        if (skinAnswers.isNotEmpty) 'skin_answers': skinAnswers,
+        'skin_answers': skinAnswers,
       }));
 
   /// GET /v2/skin-questions, or null on a server that does not have them yet.

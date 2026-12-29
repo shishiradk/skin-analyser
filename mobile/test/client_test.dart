@@ -119,7 +119,8 @@ void main() {
       }),
     );
     final r = await client.checkIngredients('Aqua, Niacinamide', routine: 'adapalene', scanId: 's1');
-    expect(body, {'ingredients': 'Aqua, Niacinamide', 'routine': 'adapalene', 'scan_id': 's1'});
+    expect(body, {'ingredients': 'Aqua, Niacinamide', 'routine': 'adapalene', 'scan_id': 's1', 'skin_answers': <String, String>{}},
+        reason: 'empty answers tell the server not to use the ones sent with the scan');
     expect(r.flags, isNotEmpty);
   });
 
