@@ -15,9 +15,8 @@ class AppState extends ChangeNotifier {
   AppState(
     this._prefs, {
     SkinApiClient Function(String baseUrl, String apiKey)? clientFactory,
-    ReminderChannel reminderChannel = const ReminderChannel(),
-  })  : _clientFactory = clientFactory ?? ((u, k) => SkinApiClient(baseUrl: u, apiKey: k)),
-        _reminderChannel = reminderChannel {
+    this.reminderChannel = const ReminderChannel(),
+  }) : _clientFactory = clientFactory ?? ((u, k) => SkinApiClient(baseUrl: u, apiKey: k)) {
     _load();
   }
 
@@ -26,7 +25,7 @@ class AppState extends ChangeNotifier {
 
   final SharedPreferences _prefs;
   final SkinApiClient Function(String baseUrl, String apiKey) _clientFactory;
-  final ReminderChannel _reminderChannel;
+  final ReminderChannel reminderChannel;
 
   String baseUrl = defaultBaseUrl;
   String apiKey = '';
@@ -194,17 +193,17 @@ class AppState extends ChangeNotifier {
 
   Streak streak(DateTime now) => weeklyStreak(history, now);
 
-  bool get remindersSupported => _reminderChannel.supported;
+  bool get remindersSupported => reminderChannel.supported;
 
   /// Saves the reminders and sets the phone's alarms. Android asks for permission when one is
   /// turned on. If that fails the old settings stay, and the text to show the person is returned.
   Future<String?> setReminders(ReminderSettings next) async {
-    if (next.turnsOnFrom(reminders) && !await _reminderChannel.requestPermission()) {
+    if (next.turnsOnFrom(reminders) && !await reminderChannel.requestPermission()) {
       return 'Notifications are not allowed, so this reminder stays off. You can allow them in your phone settings.';
     }
     final before = reminders;
     await _saveReminders(next);
-    if (await _reminderChannel.schedule(next)) return null;
+    if (await reminderChannel.schedule(next)) return null;
     await _saveReminders(before);
     return 'The reminder could not be saved. Please try again.';
   }
@@ -242,7 +241,7 @@ class AppState extends ChangeNotifier {
     await _prefs.setBool('backupOnServer', false);
     // The key is written before any alarm is set, so without it there is nothing to cancel. If
     // cancelling fails the settings stay on screen, because the alarms are still there.
-    if (_prefs.containsKey('reminders') && await _reminderChannel.cancelAll()) {
+    if (_prefs.containsKey('reminders') && await reminderChannel.cancelAll()) {
       reminders = const ReminderSettings();
       await _prefs.remove('reminders');
     }
