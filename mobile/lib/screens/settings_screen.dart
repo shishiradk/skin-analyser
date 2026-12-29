@@ -2,11 +2,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart';
 import '../state/app_state.dart';
+import '../state/reminders.dart';
 import '../theme/skin_theme.dart';
 import '../widgets/common.dart';
 
-/// Server address and key (API.md: both are settings, the key may be rotated), history
-/// choices, and "Delete my data" (stores require one when history is kept).
+/// Server address and key (API.md: both are settings, the key may be rotated), reminders,
+/// history choices, and "Delete my data" (stores require one when history is kept).
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -19,6 +20,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _key;
   String? _health;
   bool _checking = false;
+  bool _savingReminder = false;
+
+  static const _weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
   @override
   void initState() {
@@ -60,7 +64,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Delete all your data?'),
         content: Text(s.subjectId == null
-            ? 'This removes every score, routine tick and the last result from this phone. It cannot be undone.'
+            ? 'This removes every score, routine tick, reminder and the last result from this phone. It cannot be undone.'
             : 'This erases your scores on the server and removes everything from this phone. It cannot be undone.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
@@ -95,6 +99,81 @@ class _SettingsScreenState extends State<SettingsScreen> {
             .showSnackBar(SnackBar(content: Text('Nothing was deleted: ${e.friendly}${e.requestId == null ? '' : ' (request ${e.requestId})'}')));
       }
     }
+  }
+
+  Future<void> _setReminders(ReminderSettings next) async {
+    if (_savingReminder || !mounted) return;
+    _savingReminder = true;
+    try {
+      final problem = await AppScope.read(context).setReminders(next);
+      if (problem != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(problem)));
+      }
+    } finally {
+      _savingReminder = false;
+    }
+  }
+
+  Future<void> _pickTime(int minutes, ReminderSettings Function(int minutes) change) async {
+    final t = await showTimePicker(context: context, initialTime: TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60));
+    if (t != null) await _setReminders(change(t.hour * 60 + t.minute));
+  }
+
+  Future<void> _pickOne(String title, List<int> values, String Function(int value) label, ReminderSettings Function(int value) change) async {
+    final v = await showDialog<int>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(title),
+        children: [
+          for (final value in values)
+            SimpleDialogOption(onPressed: () => Navigator.of(ctx).pop(value), child: Text(label(value), style: SkinText.bodyL)),
+        ],
+      ),
+    );
+    if (v != null) await _setReminders(change(v));
+  }
+
+  Widget _reminderSwitch(String title, bool value, ReminderSettings Function(bool on) change, {String? note}) => SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(title),
+        subtitle: note == null ? null : Text(note),
+        value: value,
+        onChanged: (v) => _setReminders(change(v)),
+      );
+
+  Widget _reminderDetail(String title, String value, VoidCallback onTap) => ListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(title),
+        trailing: Text(value, style: SkinText.label.copyWith(color: SkinColors.primary)),
+        onTap: onTap,
+      );
+
+  List<Widget> _reminders(ReminderSettings r) {
+    String clock(int minutes) => TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60).format(context);
+    String hour(int h) => clock(h * 60);
+    String day(int d) => _weekdays[d - 1];
+    return [
+      const SizedBox(height: 12),
+      const Text('Reminders', style: SkinText.label),
+      _reminderSwitch('Morning routine', r.morningOn, (v) => r.copyWith(morningOn: v)),
+      if (r.morningOn) _reminderDetail('Time', clock(r.morningAt), () => _pickTime(r.morningAt, (m) => r.copyWith(morningAt: m))),
+      _reminderSwitch('Night routine', r.nightOn, (v) => r.copyWith(nightOn: v)),
+      if (r.nightOn) _reminderDetail('Time', clock(r.nightAt), () => _pickTime(r.nightAt, (m) => r.copyWith(nightAt: m))),
+      _reminderSwitch('Weekly scan', r.weeklyOn, (v) => r.copyWith(weeklyOn: v)),
+      if (r.weeklyOn) ...[
+        _reminderDetail('Day', day(r.weeklyDay),
+            () => _pickOne('Day', [for (var d = 1; d <= 7; d++) d], day, (d) => r.copyWith(weeklyDay: d))),
+        _reminderDetail('Time', clock(r.weeklyAt), () => _pickTime(r.weeklyAt, (m) => r.copyWith(weeklyAt: m))),
+      ],
+      _reminderSwitch('Water, every 2 hours', r.waterOn, (v) => r.copyWith(waterOn: v),
+          note: 'A general habit reminder. It is not based on your scan.'),
+      if (r.waterOn) ...[
+        _reminderDetail('From', hour(r.waterStart),
+            () => _pickOne('From', [for (var h = 5; h <= r.waterEnd - 2; h++) h], hour, (h) => r.copyWith(waterStart: h))),
+        _reminderDetail('Until', hour(r.waterEnd),
+            () => _pickOne('Until', [for (var h = r.waterStart + 2; h <= 23; h++) h], hour, (h) => r.copyWith(waterEnd: h))),
+      ],
+    ];
   }
 
   @override
@@ -133,6 +212,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             value: s.autoShoot,
             onChanged: (v) => s.saveSettings(baseUrl: s.baseUrl, apiKey: s.apiKey, autoShoot: v),
           ),
+          if (s.remindersSupported) ..._reminders(s.reminders),
           const SizedBox(height: 12),
           const Text('Your data', style: SkinText.label),
           SwitchListTile(

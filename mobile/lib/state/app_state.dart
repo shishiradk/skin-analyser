@@ -8,11 +8,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api/client.dart';
 import '../api/models.dart';
 import 'history.dart';
+import 'reminders.dart';
 
 /// Everything the screens share. Persisted with shared_preferences; photos never are.
 class AppState extends ChangeNotifier {
-  AppState(this._prefs, {SkinApiClient Function(String baseUrl, String apiKey)? clientFactory})
-      : _clientFactory = clientFactory ?? ((u, k) => SkinApiClient(baseUrl: u, apiKey: k)) {
+  AppState(
+    this._prefs, {
+    SkinApiClient Function(String baseUrl, String apiKey)? clientFactory,
+    ReminderChannel reminderChannel = const ReminderChannel(),
+  })  : _clientFactory = clientFactory ?? ((u, k) => SkinApiClient(baseUrl: u, apiKey: k)),
+        _reminderChannel = reminderChannel {
     _load();
   }
 
@@ -21,6 +26,7 @@ class AppState extends ChangeNotifier {
 
   final SharedPreferences _prefs;
   final SkinApiClient Function(String baseUrl, String apiKey) _clientFactory;
+  final ReminderChannel _reminderChannel;
 
   String baseUrl = defaultBaseUrl;
   String apiKey = '';
@@ -33,6 +39,7 @@ class AppState extends ChangeNotifier {
   bool backupOnServer = false;
   String? subjectId;
   bool autoShoot = false;
+  ReminderSettings reminders = const ReminderSettings();
 
   List<LocalScan> history = [];
   ScanResult? lastResult;
@@ -83,6 +90,11 @@ class AppState extends ChangeNotifier {
       ticks = {for (final e in t.entries) e.key: {...(e.value as List).whereType<String>()}};
     } catch (_) {
       ticks = {};
+    }
+    try {
+      reminders = ReminderSettings.fromJson((jsonDecode(p.getString('reminders') ?? '{}') as Map).cast());
+    } catch (_) {
+      reminders = const ReminderSettings();
     }
   }
 
@@ -182,6 +194,27 @@ class AppState extends ChangeNotifier {
 
   Streak streak(DateTime now) => weeklyStreak(history, now);
 
+  bool get remindersSupported => _reminderChannel.supported;
+
+  /// Saves the reminders and sets the phone's alarms. Android asks for permission when one is
+  /// turned on. If that fails the old settings stay, and the text to show the person is returned.
+  Future<String?> setReminders(ReminderSettings next) async {
+    if (next.turnsOnFrom(reminders) && !await _reminderChannel.requestPermission()) {
+      return 'Notifications are not allowed, so this reminder stays off. You can allow them in your phone settings.';
+    }
+    final before = reminders;
+    await _saveReminders(next);
+    if (await _reminderChannel.schedule(next)) return null;
+    await _saveReminders(before);
+    return 'The reminder could not be saved. Please try again.';
+  }
+
+  Future<void> _saveReminders(ReminderSettings r) async {
+    reminders = r;
+    await _prefs.setString('reminders', jsonEncode(r.toJson()));
+    notifyListeners();
+  }
+
   /// "Delete my data": erases the server copy (if any) and everything on the phone.
   /// A server with history off refuses the erase for good, so the phone copy still goes. The
   /// subject id is then returned: it is the only handle on scores saved before history was off.
@@ -207,6 +240,12 @@ class AppState extends ChangeNotifier {
       await _prefs.remove(k);
     }
     await _prefs.setBool('backupOnServer', false);
+    // The key is written before any alarm is set, so without it there is nothing to cancel. If
+    // cancelling fails the settings stay on screen, because the alarms are still there.
+    if (_prefs.containsKey('reminders') && await _reminderChannel.cancelAll()) {
+      reminders = const ReminderSettings();
+      await _prefs.remove('reminders');
+    }
     notifyListeners();
     return notErasedOnServer;
   }
