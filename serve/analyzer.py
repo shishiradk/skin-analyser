@@ -515,6 +515,11 @@ class SkinAnalyzer:
     # deployment without the second age checkpoint is a healthy single-model deployment.
     _OPTIONAL = {"age_alt", "age_v2"}
     _AGE_KEYS = ("age", "age_alt", "age_v2")
+    # The two U-Net++ segmenters take most of a CPU scan. Channels-last convolutions ran about
+    # 15% (wrinkle, 1024 px) and 29% (oily_seg) faster on 4 laptop threads, and wrinkle 27% on 2
+    # (8.3 -> 6.1 s, alternating runs, n=3 each on a busy machine), with the same mask
+    # pixel for pixel and logits within 2e-5 (one generated portrait, torch 2.14).
+    _CHANNELS_LAST = ("wrinkle", "oily_seg")
     # fallback if a checkpoint predates the thresholds (GT coverage quartiles from nb-06)
     _DEFAULT_WRINKLE_THRESHOLDS = [0.0032, 0.0054, 0.0082]
 
@@ -586,6 +591,10 @@ class SkinAnalyzer:
         if key == "wrinkle":
             return _build_wrinkle_segmenter()
         raise KeyError(key)
+
+    def _conv_format(self) -> torch.memory_format:
+        """Memory layout for the convolutional segmenters; only measured, so only used, on CPU."""
+        return torch.channels_last if self.device.type == "cpu" else torch.contiguous_format
 
     def _load_all(self):
         for key, (names, size) in self._SPEC.items():
@@ -662,6 +671,8 @@ class SkinAnalyzer:
                 sd = _state_dict(ckpt)
                 model.load_state_dict(sd, strict=True)
                 model.to(self.device).eval()
+                if key in self._CHANNELS_LAST:
+                    model.to(memory_format=self._conv_format())
                 self.models[key] = model
                 self.sizes[key] = size
                 self.loaded.append(key)
@@ -996,7 +1007,7 @@ class SkinAnalyzer:
     def _wrinkle_from_seg(self, img: np.ndarray) -> Dict:
         """Binary wrinkle mask -> pixel coverage -> severity via the checkpoint's
         GT-quartile thresholds. confidence = mean sigmoid prob over predicted pixels."""
-        x = _preprocess(img, self.sizes["wrinkle"]).to(self.device)
+        x = _preprocess(img, self.sizes["wrinkle"]).to(self.device, memory_format=self._conv_format())
         prob = torch.sigmoid(self.models["wrinkle"](x))[0, 0]
         mask = prob > 0.5
         coverage = float(mask.float().mean())
@@ -1057,7 +1068,7 @@ class SkinAnalyzer:
             test faces. A second, unvalidated skin-type answer is worse than none — dropped.
             Consumers should read the `skin_type` field instead.
         """
-        x = _preprocess(img, self.sizes["oily_seg"]).to(self.device)
+        x = _preprocess(img, self.sizes["oily_seg"]).to(self.device, memory_format=self._conv_format())
         mask = self.models["oily_seg"](x)[0].argmax(0).cpu().numpy()
         total = max(mask.size, 1)
         areas = {self.SEG_CLASSES[c]: round(float((mask == c).sum()) / total, 4) for c in range(3)}
