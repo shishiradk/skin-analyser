@@ -57,7 +57,8 @@ only: in the app's no-backup folder, never in the gallery or on the server. Andr
   (`lib/screens/policy_screen.dart`). It is accepted once before the camera can open, and stays
   readable in Settings. Raise `AppState.policyVersion` when a change needs a new yes. The result
   pages do not repeat it; a severe breakout score still shows the server's advice to see a doctor.
-- No composite skin score. Skin type, age, tone and T-zone are Info, not verdicts.
+- No composite skin score. Age, tone and T-zone are Info, not verdicts. A skin type is only shown
+  when the person's own answers point to one, never from the photo.
 - Beta checks sit on their own screen and never feed the routine.
 - A photo that fails the quality gate shows the retake hints and builds no routine.
 - Progress compares changes with the noise band (placeholders until repeat photos are measured).

@@ -65,7 +65,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Delete all your data?'),
         content: Text(s.subjectId == null
-            ? 'This removes every score, photo, routine tick, reminder and the last result from this phone. It cannot be undone.'
+            ? 'This removes every score, photo, answer, routine tick, reminder and the last result from this phone. It cannot be undone.'
             : 'This erases your scores on the server and removes everything from this phone, photos too. It cannot be undone.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),

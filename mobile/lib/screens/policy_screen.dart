@@ -35,8 +35,9 @@ class PolicyScreen extends StatelessWidget {
       'Your scores',
       [
         'Your scores and scan tags are saved on this phone, and also on our server for up to a year. There they are under a random ID, without your name or photo.',
-        'If Google backup is on, it may include the scores on this phone.',
-        'The server also holds each result for up to 30 minutes so the app can fetch it.',
+        'If you answer the skin type questions, your answers stay on this phone. They are sent to the server to build your routine and check products, and are not saved there.',
+        'If Google backup is on, it may include the scores and answers on this phone.',
+        'The server also holds each result, with any answers sent, for up to 30 minutes so the app can fetch it.',
         'An ingredient list you paste is also sent to the server to be checked.',
         'The server log notes the time and your IP address, never your photo or scores.',
       ]

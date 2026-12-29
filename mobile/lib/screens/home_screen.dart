@@ -127,7 +127,8 @@ String weeklyTip(AppState s) {
   final rec = s.lastResult?.recommendations;
   if (rec == null || !rec.ok) return 'Scan in the same spot and light each time.';
   for (final st in rec.pm) {
-    if (st.when != null && st.id != 'spf') return '${st.name}: ${st.when}. Mild dryness in the first week is common; keep the moisturiser.';
+    // only the steps that dry the skin; `when` on a moisturiser says where it goes
+    if (st.when != null && const {'adapalene', 'retinol', 'salicylic_acid'}.contains(st.id)) return '${st.name}: ${st.when}. Mild dryness in the first week is common; keep the moisturiser.';
   }
   return 'Put sunscreen on last, every morning.';
 }

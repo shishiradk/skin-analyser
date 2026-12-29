@@ -18,6 +18,7 @@ we would like to claim.
 | **The photo** | Captured on the phone, sent over HTTPS, decoded in memory, analysed, **discarded**. The server never writes it to disk, logs it or trains on it. The app keeps one photo a day **on the phone only** for before and after (inside the app, not in the gallery, not in Android backup); Settings turns that off and deletes them. |
 | **Identity** | None. No face recognition, no matching one photo to another, no matching a face to a person. The server cannot tell two scans are the same human unless the app sends the same `subject_id`. |
 | **Scores** | Returned to the app. If the app sends a `subject_id`, the derived scores (grade, label, age estimate, percentages — **not** the image, **not** probability vectors) are stored under that id. |
+| **Skin answers** | Three optional questions about how the skin feels (tight, shiny). The app keeps the answers **on the phone** and sends them with a scan, a routine update or a product check. The server never writes them to disk; answers sent with a scan stay in memory with its result for up to 30 minutes. "Delete my data" removes them from the phone. |
 | **Retention** | `HISTORY_RETENTION_DAYS` — default **365 days**, then pruned. Reported in `/health` and in every export. |
 | **Deletion** | `DELETE /v2/subjects/{id}` erases every row and any in-flight scan. Immediate, irreversible. |
 | **Export** | `GET /v2/subjects/{id}/export` returns the complete record. There is nothing else to return. |
@@ -54,12 +55,13 @@ we would like to claim.
 | **Photos** | Yes | No | **Yes** (only in memory, never stored) | Required for the feature | App functionality |
 | **Health info** *(the derived skin scores, only if the app stores history)* | Yes | No | No | Optional | App functionality |
 | **Device or other IDs** *(the app-generated `subject_id`, only if used)* | Yes | No | No | Optional | App functionality |
+| **Health info** *(answers to the optional skin questions)* | Yes | No | No *(in memory for up to 30 minutes, never on disk)* | Optional | App functionality |
 
 - Data encrypted in transit: **Yes**
 - Users can request deletion: **Yes** — in-app button → `DELETE /v2/subjects/{id}`; also offer an email
 - Committed to Play Families policy: **No** (not for children)
 
-If the app never sends `subject_id`, drop the second and third rows: nothing is retained at all.
+If the app never sends `subject_id`, drop the second and third rows: nothing is kept after 30 minutes.
 
 ### Apple — App Privacy (App Store Connect)
 
@@ -71,6 +73,7 @@ stored.
 | **Photos or Videos** | Yes | No | No | App Functionality |
 | **Health** *(derived scores, only if history is stored under an identifier)* | Yes | Yes, via the app's own id | No | App Functionality |
 | **User ID** *(`subject_id`, only if used)* | Yes | Yes | No | App Functionality |
+| **Health** *(answers to the optional skin questions)* | Yes | Yes, when the scan carries the app's own id | No | App Functionality |
 
 Also expect Apple's **face-data** questions under Guideline 5.1.2 (data from the camera):
 the honest answers are *no recognition, no identification, not stored, not used for

@@ -1,0 +1,22 @@
+{
+ "questions": [
+  {
+   "id": "tight_after_washing",
+   "text": "About 30 minutes after washing, with nothing on your face, does your skin feel tight or flaky?"
+  },
+  {
+   "id": "forehead_nose_shiny",
+   "text": "By midday, do your forehead and nose look shiny or feel greasy?"
+  },
+  {
+   "id": "cheeks_shiny",
+   "text": "Do your cheeks get shiny or greasy too?"
+  }
+ ],
+ "answers": [
+  "yes",
+  "no",
+  "not_sure"
+ ],
+ "note": "A rough guide from your own answers, not a measurement. Skin changes with the season, so answer again when the weather changes."
+}

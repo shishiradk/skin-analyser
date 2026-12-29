@@ -112,10 +112,13 @@ class SkinApiClient {
     Uint8List jpeg, {
     String? subjectId,
     List<String> tags = const [],
+    Map<String, String> skinAnswers = const {},
   }) async {
+    final anonymous = <String, String>{if (skinAnswers.isNotEmpty) 'skin_answers': jsonEncode(skinAnswers)};
     final fields = <String, String>{
       if (subjectId != null && subjectId.isNotEmpty) 'subject_id': subjectId,
       if (tags.isNotEmpty) 'tags': tags.where(diaryTags.contains).join(','),
+      ...anonymous,
     };
     Json j;
     var historyOff = false;
@@ -124,7 +127,7 @@ class SkinApiClient {
     } on ApiException catch (e) {
       if (!e.isHistoryOff || !fields.containsKey('subject_id')) rethrow;
       historyOff = true;
-      j = await _send(() => _multipart('/v2/scans', const {}, jpeg, 'scan.jpg'));
+      j = await _send(() => _multipart('/v2/scans', anonymous, jpeg, 'scan.jpg'));
     }
     final id = j['scan_id'];
     if (id is! String || id.isEmpty) throw ApiException(502, 'the server answered without a scan id');
@@ -163,15 +166,38 @@ class SkinApiClient {
   Future<Precheck> precheck(Uint8List jpeg, {int? sourceLongSide}) async => Precheck.fromJson(await _send(
       () => _multipart('/v2/precheck', {if (sourceLongSide != null) 'source_long_side': '$sourceLongSide'}, jpeg, 'frame.jpg')));
 
-  /// POST /v2/ingredients/check. With a scan id still held (30 min) cautions are tailored.
-  Future<IngredientCheck> checkIngredients(String ingredients, {String? routine, String? scanId}) async =>
-      IngredientCheck.fromJson(await _send(() => _http.post(_u('/v2/ingredients/check'),
-          headers: {..._headers, 'Content-Type': 'application/json'},
-          body: jsonEncode({
-            'ingredients': ingredients,
-            if (routine != null && routine.isNotEmpty) 'routine': routine,
-            'scan_id': ?scanId,
-          }))));
+  Future<Json> _postJson(String path, Json body) =>
+      _send(() => _http.post(_u(path), headers: {..._headers, 'Content-Type': 'application/json'}, body: jsonEncode(body)));
+
+  /// POST /v2/ingredients/check. With a scan id still held (30 min) cautions are tailored, and
+  /// with skin answers they also fit the person's own skin type.
+  Future<IngredientCheck> checkIngredients(String ingredients,
+          {String? routine, String? scanId, Map<String, String> skinAnswers = const {}}) async =>
+      IngredientCheck.fromJson(await _postJson('/v2/ingredients/check', {
+        'ingredients': ingredients,
+        if (routine != null && routine.isNotEmpty) 'routine': routine,
+        'scan_id': ?scanId,
+        if (skinAnswers.isNotEmpty) 'skin_answers': skinAnswers,
+      }));
+
+  /// GET /v2/skin-questions, or null on a server that does not have them yet.
+  Future<SkinQuestions?> skinQuestions() async {
+    try {
+      return SkinQuestions.fromJson(await _send(() => _http.get(_u('/v2/skin-questions'), headers: _headers)));
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) return null;
+      rethrow;
+    }
+  }
+
+  /// POST /v2/routine: the `recommendations` for these answers, without a new scan. [result] is
+  /// the saved result without its overlays; the server reads it once the scan has expired there.
+  Future<Json> routine(Map<String, String> skinAnswers, {String? scanId, required Json result}) async {
+    final j = await _postJson('/v2/routine', {'skin_answers': skinAnswers, 'scan_id': ?scanId, 'result': result});
+    final rec = j['recommendations'];
+    if (rec is! Map) throw ApiException(502, 'the server answered without a routine');
+    return rec.cast<String, dynamic>();
+  }
 
   /// GET /v2/subjects/{id}/progress (server copy; the app also keeps its own history).
   Future<Json> progress(String subjectId) =>

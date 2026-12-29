@@ -8,6 +8,7 @@ import '../theme/skin_theme.dart';
 import '../widgets/common.dart';
 import 'home_shell.dart';
 import 'ingredients_screen.dart';
+import 'skin_questions_screen.dart';
 
 /// Design: AppRoutine. Today's AM/PM steps from the latest scan's recommendations, ticks
 /// saved per day, weekly scan streak. Ingredients, never brands.
@@ -107,6 +108,7 @@ class _RoutineScreenState extends State<RoutineScreen> {
             const SizedBox(height: 10),
           ],
         ],
+        const SkinTypeCard(),
         const SizedBox(height: 6),
         TextButton(
           style: TextButton.styleFrom(minimumSize: const Size.fromHeight(44)),
@@ -125,6 +127,7 @@ class _RoutineScreenState extends State<RoutineScreen> {
       ?switch (pick?.fromMetric) {
         'acne' => 'For breakouts',
         'wrinkle' => 'For lines',
+        'self_report' => 'For your skin type',
         _ => null,
       },
       if (pick?.evidence != null && pick!.evidence != 'supportive') evidenceLabel(pick.evidence).toLowerCase(),

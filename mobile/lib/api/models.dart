@@ -265,6 +265,54 @@ class IngredientPick {
       };
 }
 
+/// One of the optional questions of GET /v2/skin-questions.
+class SkinQuestion {
+  const SkinQuestion(this.id, this.text);
+  final String id;
+  final String text;
+}
+
+class SkinQuestions {
+  const SkinQuestions({this.questions = const [], this.answers = const [], this.note});
+  final List<SkinQuestion> questions;
+
+  /// The answers the server accepts: yes, no, not_sure.
+  final List<String> answers;
+  final String? note;
+
+  factory SkinQuestions.fromJson(Json j) => SkinQuestions(
+        questions: [
+          for (final q in _list(j['questions']))
+            if (q is Map && q['id'] is String && q['text'] is String) SkinQuestion(q['id'] as String, q['text'] as String),
+        ],
+        answers: _list(j['answers']).whereType<String>().toList(),
+        note: _str(j['note']),
+      );
+}
+
+/// Skin type worked out from the person's own answers, never from the photo.
+class SkinTypeFromAnswers {
+  const SkinTypeFromAnswers({this.label, this.because, this.answers = const {}});
+
+  /// oily / combination / dry / normal, or null when the answers do not point to one type.
+  final String? label;
+  final String? because;
+
+  /// The answers this routine was built with.
+  final Map<String, String> answers;
+
+  static SkinTypeFromAnswers? fromJson(Object? json) => json is! Map
+      ? null
+      : SkinTypeFromAnswers(
+          label: _str(json['label']),
+          because: _str(json['because']),
+          answers: {
+            for (final e in _map(json['answers']).entries)
+              if (e.value is String) e.key: e.value as String,
+          },
+        );
+}
+
 class Recommendations {
   const Recommendations({
     this.status = 'unavailable',
@@ -274,6 +322,7 @@ class Recommendations {
     this.notUsed = const [],
     this.refer,
     this.disclaimer,
+    this.skinType,
   });
   final String status; // ok / retake / unavailable
   final List<RoutineStep> am;
@@ -282,6 +331,7 @@ class Recommendations {
   final List<String> notUsed;
   final String? refer;
   final String? disclaimer;
+  final SkinTypeFromAnswers? skinType;
 
   bool get ok => status == 'ok';
 
@@ -314,6 +364,7 @@ class Recommendations {
               ? (_str(refer['message']) ?? _str(refer['reason']) ?? 'Please see a dermatologist.')
               : null,
       disclaimer: _str(j['disclaimer']),
+      skinType: SkinTypeFromAnswers.fromJson(j['skin_type']),
     );
   }
 }
@@ -408,12 +459,14 @@ class IngredientCheck {
     this.flags = const [],
     this.good = const [],
     this.scanUsed = false,
+    this.answersUsed = false,
     this.basis,
   });
   final Map<String, List<String>> found;
   final List<IngredientFlag> flags;
   final List<String> good;
   final bool scanUsed;
+  final bool answersUsed;
   final String? basis;
 
   factory IngredientCheck.fromJson(Json j) => IngredientCheck(
@@ -430,6 +483,7 @@ class IngredientCheck {
             if (g is Map && g['message'] is String) g['message'] as String,
         ],
         scanUsed: _bool(j['scan_used']),
+        answersUsed: _bool(j['answers_used']),
         basis: _str(j['basis']),
       );
 }

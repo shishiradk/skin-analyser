@@ -24,6 +24,7 @@ import 'package:skin_analyser/screens/photo_progress.dart';
 import 'package:skin_analyser/screens/policy_screen.dart';
 import 'package:skin_analyser/screens/profile_screen.dart';
 import 'package:skin_analyser/screens/settings_screen.dart';
+import 'package:skin_analyser/screens/skin_questions_screen.dart';
 import 'package:skin_analyser/screens/welcome_screen.dart';
 import 'package:skin_analyser/state/app_state.dart';
 import 'package:skin_analyser/state/progress_photos.dart';
@@ -59,9 +60,12 @@ void main() {
         clientFactory: (u, k) => SkinApiClient(
             baseUrl: u,
             httpClient: MockClient((req) async => http.Response(
-                jsonEncode(req.url.path.startsWith('/v2/scans')
-                    ? {'scan_id': 'abc', 'status': 'pending', 'queue': {'ahead': 0, 'running': true, 'eta_seconds': 5.1}}
-                    : fx('ingredients_check')),
+                jsonEncode(switch (req.url.path) {
+                  '/v2/skin-questions' => fx('skin_questions'),
+                  '/v2/routine' => fx('routine_combination'),
+                  '/v2/ingredients/check' => fx('ingredients_check'),
+                  _ => {'scan_id': 'abc', 'status': 'pending', 'queue': {'ahead': 0, 'running': true, 'eta_seconds': 5.1}},
+                }),
                 200))));
     // Nine weekly scans with sample scores, then the fixture result as the latest.
     final base = fx('scan_ready')['result'] as Map<String, dynamic>;
@@ -128,6 +132,13 @@ void main() {
   testWidgets('07 routine', (t) async {
     await setup(t);
     await shot(t, '07-routine', HomeShell(key: GlobalKey(), initialTab: HomeShell.routine));
+  });
+  testWidgets('15 skin questions', (t) async {
+    await setup(t);
+    await state.loadSkinQuestions();
+    await state.saveSkinAnswers(const {'tight_after_washing': 'no', 'forehead_nose_shiny': 'yes', 'cheeks_shiny': 'no'});
+    await shot(t, '15-skin-questions', const SkinQuestionsScreen());
+    await shot(t, '16-routine-answered', HomeShell(key: GlobalKey(), initialTab: HomeShell.routine));
   });
   testWidgets('08 progress', (t) async {
     await setup(t);

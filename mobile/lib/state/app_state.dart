@@ -4,7 +4,7 @@ import 'dart:io' show FileSystemException;
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show compute, mapEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -65,6 +65,14 @@ class AppState extends ChangeNotifier {
   bool autoShoot = false;
   ReminderSettings reminders = const ReminderSettings();
 
+  /// Question id -> yes / no / not_sure, only what the person chose to answer. Kept on this phone
+  /// and sent with a scan, so the routine fits; the server does not save them.
+  Map<String, String> skinAnswers = {};
+
+  /// The questions, from the server. Null while they are not known or when it has none.
+  SkinQuestions? skinQuestions;
+  bool _askedForQuestions = false;
+
   List<LocalScan> history = [];
   ScanResult? lastResult;
   DateTime? lastResultAt;
@@ -95,6 +103,12 @@ class AppState extends ChangeNotifier {
     keepPhotos = p.getBool('keepPhotos') ?? true;
     subjectId = p.getString('subjectId');
     autoShoot = p.getBool('autoShoot') ?? false;
+    try {
+      final a = (jsonDecode(p.getString('skinAnswers') ?? '{}') as Map).cast<String, dynamic>();
+      skinAnswers = {for (final e in a.entries) if (e.value is String) e.key: e.value as String};
+    } catch (_) {
+      skinAnswers = {};
+    }
     try {
       history = [
         for (final e in jsonDecode(p.getString('history') ?? '[]') as List) LocalScan.fromJson((e as Map).cast()),
@@ -131,6 +145,8 @@ class AppState extends ChangeNotifier {
     if (autoShoot != null) this.autoShoot = autoShoot;
     _client?.close();
     _client = null;
+    skinQuestions = null; // another server may not have them
+    _askedForQuestions = false;
     await _prefs.setString('baseUrl', this.baseUrl);
     await _prefs.setString('apiKey', this.apiKey);
     await _prefs.setBool('autoShoot', this.autoShoot);
@@ -259,6 +275,42 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Asks the server once. If it cannot be reached, the next visit to the routine asks again.
+  Future<void> loadSkinQuestions() async {
+    if (_askedForQuestions) return;
+    _askedForQuestions = true;
+    final from = client;
+    try {
+      final q = await from.skinQuestions();
+      if (!identical(from, _client)) return; // the server was changed meanwhile
+      skinQuestions = q == null || q.questions.isEmpty || q.answers.isEmpty ? null : q;
+      notifyListeners();
+    } on ApiException {
+      if (identical(from, _client)) _askedForQuestions = false;
+    }
+  }
+
+  /// Whether the routine on screen was built with the answers the person has now.
+  bool get routineUsesAnswers => mapEquals(lastResult?.recommendations.skinType?.answers ?? const {}, skinAnswers);
+
+  /// Saves the answers, then has the routine built again. The answers stay saved when that fails:
+  /// the next scan sends them.
+  Future<void> saveSkinAnswers(Map<String, String> answers) async {
+    skinAnswers = {...answers};
+    await _writeSkinAnswers();
+    notifyListeners();
+    final r = lastResult;
+    if (r == null || routineUsesAnswers) return;
+    final rec = await client.routine(skinAnswers, scanId: r.scanId, result: _withoutOverlays(r));
+    if (!identical(r, lastResult)) return; // a new scan came in, or everything was deleted
+    lastResult = ScanResult.fromJson({...r.raw, 'recommendations': rec}, scanId: r.scanId);
+    await _writeLastResult();
+    notifyListeners();
+  }
+
+  Future<void> _writeSkinAnswers() =>
+      skinAnswers.isEmpty ? _prefs.remove('skinAnswers') : _prefs.setString('skinAnswers', jsonEncode(skinAnswers));
+
   void setPendingTags(List<String> tags) {
     pendingTags = tags;
     notifyListeners();
@@ -278,10 +330,20 @@ class AppState extends ChangeNotifier {
     if (photo != null && keepPhotos && photos.supported && r.faceDetected && r.quality.usable) {
       unawaited(_keepDayPhoto(photo, when));
     }
-    // Keep the latest result (without the face-map PNGs) so routine and home survive a restart.
-    final slim = Map<String, dynamic>.from(r.raw)..remove('overlays');
-    await _prefs.setString('lastResult', jsonEncode({'scan_id': r.scanId, 'at': when.toIso8601String(), 'result': slim}));
+    await _writeLastResult();
     notifyListeners();
+  }
+
+  /// The result without the face-map PNGs, which are too big to keep or send back.
+  static Json _withoutOverlays(ScanResult r) => Map<String, dynamic>.from(r.raw)..remove('overlays');
+
+  /// Keeps the latest result so routine and home survive a restart.
+  Future<void> _writeLastResult() async {
+    final r = lastResult;
+    final at = lastResultAt;
+    if (r == null || at == null) return;
+    await _prefs.setString(
+        'lastResult', jsonEncode({'scan_id': r.scanId, 'at': at.toIso8601String(), 'result': _withoutOverlays(r)}));
   }
 
   static String dayKey(DateTime d) =>
@@ -337,9 +399,12 @@ class AppState extends ChangeNotifier {
     lastResultAt = null;
     lastPhoto = null;
     ticks = {};
+    skinAnswers = {};
+    focus = [];
+    sunReaction = null;
     subjectId = null;
     backupOnServer = false;
-    for (final k in ['history', 'lastResult', 'ticks', 'subjectId']) {
+    for (final k in ['history', 'lastResult', 'ticks', 'skinAnswers', 'focus', 'sunReaction', 'subjectId']) {
       await _prefs.remove(k);
     }
     await _prefs.setBool('backupOnServer', false);

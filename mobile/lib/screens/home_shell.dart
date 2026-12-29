@@ -1,5 +1,8 @@
+import 'dart:async' show unawaited;
+
 import 'package:material_ui/material_ui.dart';
 
+import '../state/app_state.dart';
 import '../theme/skin_theme.dart';
 import 'camera_screen.dart';
 import 'home_screen.dart';
@@ -33,7 +36,19 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   late int _tab = widget.initialTab;
 
-  void go(int tab) => setState(() => _tab = tab);
+  @override
+  void initState() {
+    super.initState();
+    if (_tab == HomeShell.routine) _loadQuestions();
+  }
+
+  void go(int tab) {
+    setState(() => _tab = tab);
+    if (tab == HomeShell.routine) _loadQuestions();
+  }
+
+  /// Every tab is built at once, so the routine asks for its questions when it is opened.
+  void _loadQuestions() => unawaited(AppScope.read(context).loadSkinQuestions());
 
   @override
   Widget build(BuildContext context) {

@@ -1,0 +1,92 @@
+{
+ "recommendations": {
+  "rules_version": "1.1",
+  "disclaimer": "General skincare information from a research demo, not medical advice. Patch-test anything new on a small area for a few days. See a doctor or dermatologist for painful, spreading or persistent skin problems.",
+  "basis": "rule-based, ingredient-first; thresholds stated in serve/recommend.py",
+  "skin_type": {
+   "label": "combination",
+   "because": "you said your forehead and nose get shiny but your cheeks do not",
+   "tight": false,
+   "source": "self_report",
+   "answers": {
+    "tight_after_washing": "no",
+    "forehead_nose_shiny": "yes",
+    "cheeks_shiny": "no"
+   },
+   "note": "A rough guide from your own answers, not a measurement. Skin changes with the season, so answer again when the weather changes."
+  },
+  "products": [],
+  "product_source": null,
+  "status": "ok",
+  "routine": {
+   "am": [
+    {
+     "id": "gentle_cleanser",
+     "name": "Gentle, fragrance-free cleanser"
+    },
+    {
+     "id": "niacinamide",
+     "name": "Niacinamide (2-5%)",
+     "when": "on the forehead and nose"
+    },
+    {
+     "id": "moisturizer_basic",
+     "name": "Simple moisturiser",
+     "when": "on your cheeks and any dry spots; skip the forehead and nose"
+    },
+    {
+     "id": "spf",
+     "name": "Broad-spectrum sunscreen SPF 30+",
+     "when": "last step every morning, even indoors near windows"
+    }
+   ],
+   "pm": [
+    {
+     "id": "gentle_cleanser",
+     "name": "Gentle, fragrance-free cleanser"
+    },
+    {
+     "id": "moisturizer_basic",
+     "name": "Simple moisturiser",
+     "when": "on your cheeks and any dry spots; skip the forehead and nose"
+    }
+   ]
+  },
+  "ingredients": [
+   {
+    "id": "gentle_cleanser",
+    "name": "Gentle, fragrance-free cleanser",
+    "role": "cleanse without stripping the skin barrier",
+    "evidence": "supportive",
+    "because": "everyone",
+    "from_metric": null
+   },
+   {
+    "id": "spf",
+    "name": "Broad-spectrum sunscreen SPF 30+",
+    "role": "prevents UV damage, the main driver of visible skin ageing; also stops post-acne marks darkening",
+    "evidence": "strong",
+    "because": "everyone - daily sunscreen is the single most effective anti-ageing step",
+    "from_metric": null
+   },
+   {
+    "id": "moisturizer_basic",
+    "name": "Simple moisturiser",
+    "role": "keeps the barrier comfortable",
+    "evidence": "supportive",
+    "because": "you said your forehead and nose get shiny but your cheeks do not",
+    "from_metric": "self_report"
+   },
+   {
+    "id": "niacinamide",
+    "name": "Niacinamide (2-5%)",
+    "role": "helps regulate visible oil and calms redness",
+    "evidence": "moderate",
+    "because": "you said your forehead and nose get shiny but your cheeks do not",
+    "from_metric": "self_report"
+   }
+  ],
+  "not_used": [],
+  "refer": null
+ }
+}

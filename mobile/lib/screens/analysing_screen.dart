@@ -69,7 +69,8 @@ class _AnalysingScreenState extends State<AnalysingScreen> {
       _stage = 0;
     });
     try {
-      final submitted = await state.client.submitScan(widget.photo, subjectId: await state.subjectIdForScan(), tags: state.pendingTags);
+      final submitted = await state.client.submitScan(widget.photo,
+          subjectId: await state.subjectIdForScan(), tags: state.pendingTags, skinAnswers: state.skinAnswers);
       await state.scanAccepted(savedOnServer: state.backupOnServer && !submitted.historyOff);
       if (!mounted) return;
       setState(() => _queue = submitted.queue);

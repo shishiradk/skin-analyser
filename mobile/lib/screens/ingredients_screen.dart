@@ -41,7 +41,8 @@ class _IngredientsScreenState extends State<IngredientsScreen> {
     // Results live 30 minutes on the server; after that a scan id would only be ignored.
     final fresh = s.lastResultAt != null && DateTime.now().difference(s.lastResultAt!) < const Duration(minutes: 29);
     try {
-      final r = await s.client.checkIngredients(inci, routine: routine, scanId: fresh ? s.lastResult?.scanId : null);
+      final r = await s.client.checkIngredients(inci,
+          routine: routine, scanId: fresh ? s.lastResult?.scanId : null, skinAnswers: s.skinAnswers);
       if (mounted) setState(() => _result = r);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.friendly);
@@ -108,7 +109,7 @@ class _IngredientsScreenState extends State<IngredientsScreen> {
             ),
             const SizedBox(height: 10),
             Text(
-              '${r.scanUsed ? '' : 'Not matched to a scan. '}Not an allergy test.',
+              '${r.scanUsed ? '' : r.answersUsed ? 'Matched to your answers, not to a scan. ' : 'Not matched to a scan. '}Not an allergy test.',
               style: SkinText.caption.copyWith(fontSize: 12),
             ),
           ],

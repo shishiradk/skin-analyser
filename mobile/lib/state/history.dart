@@ -8,7 +8,6 @@ class LocalScan {
     required this.at,
     required this.usable,
     required this.values,
-    this.skinType,
     this.tags = const [],
   });
 
@@ -18,7 +17,6 @@ class LocalScan {
 
   /// acne / wrinkle (severity score 0-100), age (years), t_zone (% of face).
   final Map<String, double> values;
-  final String? skinType;
   final List<String> tags;
 
   factory LocalScan.fromResult(ScanResult r, {required DateTime at, List<String> tags = const []}) {
@@ -37,7 +35,6 @@ class LocalScan {
       at: at,
       usable: r.faceDetected && r.quality.usable,
       values: values,
-      skinType: r.metric('skin_type')?.label,
       tags: tags,
     );
   }
@@ -47,7 +44,6 @@ class LocalScan {
         'at': at.toIso8601String(),
         'usable': usable,
         'values': values,
-        'skin_type': skinType,
         'tags': tags,
       };
 
@@ -59,7 +55,6 @@ class LocalScan {
           for (final e in ((j['values'] as Map?) ?? const {}).entries)
             if (e.value is num) e.key as String: (e.value as num).toDouble(),
         },
-        skinType: j['skin_type'] as String?,
         tags: ((j['tags'] as List?) ?? const []).whereType<String>().toList(),
       );
 }
