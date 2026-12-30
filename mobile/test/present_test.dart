@@ -9,7 +9,7 @@ void main() {
   test('rows use category words, bands and confidence from a real result', () {
     final r = readyResult();
     final rows = {for (final row in mainRows(r)) row.metric.id: row};
-    expect(rows['acne']!.value, 'Clear');
+    expect(rows['acne']!.value, 'Clear to mild', reason: 'the model misses mild acne');
     expect(rows['acne']!.band, SkinBand.fine);
     expect(rows['acne']!.caption, 'Breakouts · 82% sure');
     expect(rows.containsKey('skin_type'), isFalse, reason: 'not reliable enough to show, even if a server sends it');

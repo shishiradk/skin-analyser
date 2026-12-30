@@ -112,7 +112,7 @@ class DetailScreen extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            for (final l in labels) Text(l, style: SkinText.caption.copyWith(fontSize: 12)),
+            for (final l in labels) Flexible(child: Text(l, style: SkinText.caption.copyWith(fontSize: 12))),
           ]),
         ];
       case MetricType.classification:

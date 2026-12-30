@@ -25,6 +25,7 @@ const progressMetrics = [('acne', 'Acne'), ('t_zone', 'Oily areas'), ('wrinkle',
 String trendHeadline(MetricTrend t) {
   final good = t.usable;
   if (good.isEmpty) return 'No usable scans yet';
+  if (good.length == 1 && t.notCompared > 0) return 'A new trend starts here. Scan again next week to see a change.';
   if (good.length == 1) return 'One scan so far. Scan again next week to see a change.';
   final c = t.sinceFirst!;
   final since = DateFormat('d MMM').format(good.first.at);
@@ -87,6 +88,11 @@ class _ProgressScreenState extends State<ProgressScreen> {
               if (trendNote(t) case final note?) ...[
                 const SizedBox(height: 6),
                 Text(note, style: SkinText.body.copyWith(fontSize: 14)),
+              ],
+              if (t.notCompared > 0) ...[
+                const SizedBox(height: 6),
+                Text('Scoring has changed, so ${t.notCompared} earlier ${t.notCompared == 1 ? 'scan is' : 'scans are'} not compared.',
+                    style: SkinText.body.copyWith(fontSize: 14)),
               ],
               const SizedBox(height: 12),
               if (t.points.isEmpty)

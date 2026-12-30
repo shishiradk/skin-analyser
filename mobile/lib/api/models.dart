@@ -124,6 +124,9 @@ class Metric {
   final String name;
   final MetricType type;
 
+  /// Which way of scoring made this. API.md: compare scores only when it is the same.
+  String? get reader => _str(raw['reader']);
+
   String? get labelProvenance => _str(raw['label_provenance']);
   String? get basis => _str(raw['basis']);
   double? get confidence => _num(raw['confidence']);

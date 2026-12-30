@@ -224,13 +224,14 @@ void main() {
     await t.pumpWidget(wrap(s, ResultsScreen(result: r, at: DateTime(2026, 12, 20), onOpenTab: (_) {})));
     expect(find.text('Scan · 20 Dec · photo quality good'), findsOneWidget);
     expect(find.text('Breakouts · 82% sure'), findsOneWidget);
-    expect(find.text('Clear'), findsOneWidget);
+    expect(find.text('Clear to mild'), findsOneWidget);
     expect(find.text('Fine'), findsWidgets);
     expect(find.textContaining('Beta checks:'), findsOneWidget);
 
-    await t.tap(find.text('Clear'));
+    await t.tap(find.text('Clear to mild'));
     await t.pumpAndSettle();
     expect(find.byType(DetailScreen), findsOneWidget);
+    expect(find.text('Clear'), findsNothing);
     expect(find.text('What helps'), findsNothing, reason: 'a clear score gets no acne actives');
     for (final moved in ['About this result', 'ACNE04', 'dermatologist', 'Research demo']) {
       expect(find.textContaining(moved), findsNothing, reason: 'explained once, in the policy');

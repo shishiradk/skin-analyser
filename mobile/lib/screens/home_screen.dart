@@ -149,7 +149,7 @@ class _MetricTile extends StatelessWidget {
     final weeks = t.usable.length >= 2 ? (t.usable.last.at.difference(t.usable.first.at).inDays / 7).round() : 0;
     final first = t.sinceFirst;
     final changeText = c == null
-        ? 'First scan'
+        ? (t.notCompared > 0 ? 'Scored in a new way' : 'First scan')
         : (first != null && first.verdict == Verdict.better
             ? 'Better over $weeks ${weeks == 1 ? 'week' : 'weeks'}'
             : (c.verdict == Verdict.withinNoise ? 'Same as last scan' : (c.delta < 0 ? 'Lower than last scan' : 'Higher than last scan')));

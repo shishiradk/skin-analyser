@@ -49,12 +49,17 @@ String? confidenceText(Metric m) {
 
 String _fmt(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
 
+/// The acne model misses most mild acne, so its lowest band is never called just "clear"
+/// (docs/01-acne-severity.md). `category` keeps the code "clear", also in scans saved earlier.
+String severityWord(Metric m) =>
+    m.id == 'acne' && m.category == 'clear' ? 'Clear to mild' : capitalise(m.category ?? 'unknown');
+
 /// Returns null for metric types the app does not know (API.md: ignore unknown types).
 ResultRow? presentMetric(Metric m) {
   final name = displayName(m);
   switch (m.type) {
     case MetricType.severity:
-      final word = capitalise(m.category ?? 'unknown');
+      final word = severityWord(m);
       final score = m.score ?? 0;
       return ResultRow(
         metric: m,
@@ -149,7 +154,7 @@ String headline(ScanResult r) {
 /// Labels under the severity bar on the detail screen.
 List<String> scaleLabels(Metric m) {
   if (m.id == 'wrinkle') return const ['Smooth', 'Fine lines', 'Moderate', 'Pronounced'];
-  if (m.id == 'acne') return const ['Clear', 'Mild', 'Moderate', 'Marked'];
+  if (m.id == 'acne') return const ['Clear to mild', 'Mild', 'Moderate', 'Marked'];
   return const ['Low', '', '', 'High'];
 }
 

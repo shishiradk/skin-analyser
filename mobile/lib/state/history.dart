@@ -8,6 +8,7 @@ class LocalScan {
     required this.at,
     required this.usable,
     required this.values,
+    this.readers = const {},
     this.tags = const [],
   });
 
@@ -17,10 +18,15 @@ class LocalScan {
 
   /// acne / wrinkle (severity score 0-100), age (years), t_zone (% of face).
   final Map<String, double> values;
+
+  /// How each value was scored, when the server says so ("acne-v1").
+  final Map<String, String> readers;
   final List<String> tags;
 
+  String? readerOf(String metric) => readers[metric] ?? firstReader[metric];
+
   factory LocalScan.fromResult(ScanResult r, {required DateTime at, List<String> tags = const []}) {
-    final values = <String, double>{};
+    final values = <String, double>{}, readers = <String, String>{};
     for (final m in r.metrics) {
       final v = switch (m.type) {
         MetricType.severity => m.score,
@@ -28,13 +34,16 @@ class LocalScan {
         MetricType.scalar when m.unit == 'years' => m.value,
         _ => null,
       };
-      if (v != null) values[m.id] = v;
+      if (v == null) continue;
+      values[m.id] = v;
+      if (m.reader case final reader?) readers[m.id] = reader;
     }
     return LocalScan(
       scanId: r.scanId ?? 'local-${at.millisecondsSinceEpoch}',
       at: at,
       usable: r.faceDetected && r.quality.usable,
       values: values,
+      readers: readers,
       tags: tags,
     );
   }
@@ -44,6 +53,7 @@ class LocalScan {
         'at': at.toIso8601String(),
         'usable': usable,
         'values': values,
+        if (readers.isNotEmpty) 'readers': readers,
         'tags': tags,
       };
 
@@ -55,9 +65,16 @@ class LocalScan {
           for (final e in ((j['values'] as Map?) ?? const {}).entries)
             if (e.value is num) e.key as String: (e.value as num).toDouble(),
         },
+        readers: {
+          for (final e in ((j['readers'] as Map?) ?? const {}).entries)
+            if (e.value is String) e.key as String: e.value as String,
+        },
         tags: ((j['tags'] as List?) ?? const []).whereType<String>().toList(),
       );
 }
+
+/// Scans saved before the server named its reader were all scored by these (serve/progress.py).
+const firstReader = {'acne': 'acne-v1'};
 
 /// Same placeholders as serve/progress.py NOISE_BANDS until eval/repeatability.py is run.
 const defaultNoiseBands = {'acne': 8.0, 'wrinkle': 10.0, 't_zone': 5.0, 'age': 3.0};
@@ -89,26 +106,29 @@ class SeriesPoint {
 }
 
 class MetricTrend {
-  MetricTrend({required this.metric, required this.points, required this.noiseBand, this.sinceFirst, this.sincePrevious});
+  MetricTrend({required this.metric, required this.points, required this.noiseBand, this.sinceFirst, this.sincePrevious, this.notCompared = 0});
   final String metric;
 
-  /// All scans that have this value, oldest first. Unusable ones are drawn hollow and left
+  /// The scans scored the way the latest one was, oldest first. Unusable ones are drawn hollow and left
   /// out of every comparison.
   final List<SeriesPoint> points;
   final double? noiseBand;
   final Change? sinceFirst;
   final Change? sincePrevious;
 
+  /// Usable scans left out because they were scored another way: the trend starts again.
+  final int notCompared;
+
   List<SeriesPoint> get usable => points.where((p) => p.usable).toList();
 }
 
 /// Port of serve/progress.summarise for one metric, run on the phone's own history.
+/// A new model scores the same skin differently, and that must not read as better or worse skin.
 MetricTrend trend(List<LocalScan> history, String metric, {Map<String, double> bands = defaultNoiseBands}) {
-  final scans = [...history]..sort((a, b) => a.at.compareTo(b.at));
-  final points = [
-    for (final s in scans)
-      if (s.values[metric] != null) SeriesPoint(s.at, s.values[metric]!, s.usable),
-  ];
+  final scans = history.where((s) => s.values[metric] != null).toList()..sort((a, b) => a.at.compareTo(b.at));
+  final latest = scans.where((s) => s.usable).lastOrNull ?? scans.lastOrNull;
+  final same = scans.where((s) => s.readerOf(metric) == latest?.readerOf(metric)).toList();
+  final points = [for (final s in same) SeriesPoint(s.at, s.values[metric]!, s.usable)];
   final good = points.where((p) => p.usable).toList();
   final band = bands[metric];
   Change? first, prev;
@@ -116,7 +136,8 @@ MetricTrend trend(List<LocalScan> history, String metric, {Map<String, double> b
     first = judge(good.last.value - good.first.value, band, metric);
     prev = judge(good.last.value - good[good.length - 2].value, band, metric);
   }
-  return MetricTrend(metric: metric, points: points, noiseBand: band, sinceFirst: first, sincePrevious: prev);
+  return MetricTrend(metric: metric, points: points, noiseBand: band, sinceFirst: first, sincePrevious: prev,
+      notCompared: scans.where((s) => s.usable).length - good.length);
 }
 
 /// How many weeks each diary tag was used: counts, never causes.

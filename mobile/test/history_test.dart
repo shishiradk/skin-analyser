@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:skin_analyser/api/models.dart';
+import 'package:skin_analyser/screens/progress_screen.dart';
 import 'package:skin_analyser/state/history.dart';
 
 import 'helpers.dart';
@@ -45,6 +47,34 @@ void main() {
     expect(t.points.length, 9);
     expect(t.points[3].usable, isFalse);
     expect(t.usable.length, 8);
+  });
+
+  test('scores made by different readers are never compared', () {
+    LocalScan scan(int day, double acne, {String? reader, bool usable = true}) => LocalScan(
+          scanId: '$day', at: DateTime(2026, 12, day), usable: usable,
+          values: {'acne': acne, 'age': 27.0 + day}, readers: {'acne': ?reader});
+    // saved before the server named its reader, so the same as acne-v1
+    final before = [scan(1, 20), scan(8, 22, reader: 'acne-v1')];
+    expect(trend(before, 'acne').sinceFirst!.verdict, Verdict.withinNoise);
+
+    final changed = [...before, scan(15, 55, reader: 'acne-v2')];
+    var t = trend(changed, 'acne');
+    expect((t.usable.length, t.notCompared, t.sinceFirst, t.sincePrevious), (1, 2, null, null));
+    expect(trendHeadline(t), startsWith('A new trend starts here'));
+    expect(trend(changed, 'age').usable.length, 3, reason: 'other scores go on as before');
+
+    t = trend([...changed, scan(22, 40, reader: 'acne-v2'), scan(23, 9, usable: false)], 'acne');
+    expect((t.sinceFirst!.delta, t.sinceFirst!.verdict, t.notCompared), (-15, Verdict.better, 2));
+  });
+
+  test('the reader is taken from the server and kept with the scan', () {
+    final raw = fixture('scan_ready');
+    for (final m in (raw['result'] as Map)['metrics'] as List) {
+      if ((m as Map)['id'] == 'acne') m['reader'] = 'acne-v2';
+    }
+    final saved = LocalScan.fromResult(ScanResult.fromJson((raw['result'] as Map).cast()), at: DateTime(2026, 12, 20));
+    expect(LocalScan.fromJson(saved.toJson()).readerOf('acne'), 'acne-v2');
+    expect(LocalScan.fromJson({...saved.toJson()}..remove('readers')).readerOf('acne'), 'acne-v1');
   });
 
   test('age is higher or lower, never better', () {
