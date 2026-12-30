@@ -123,7 +123,7 @@
       const list=element('div',undefined,'admin-models');for(const model of data.models){const row=element('div',undefined,'admin-model');row.append(element('span',model.replaceAll('_',' ')),element('span','Loaded'));list.append(row)}if(!data.models.length)list.append(element('p','No models loaded yet.','field-note'));card.append(list,element('p','Model release: '+data.model_release+'. Customer results, identities and photos are not exposed in this view. Training-data collection is disabled.','admin-note'));
       if(data.queue)card.append(element('p','Running: '+data.queue.running+' · Average processing time: '+Math.round(data.queue.avg_seconds)+' s. This is an operational average, not a latency guarantee.','admin-note'));
       card.append(element('p','Pending provider identity deletions: '+(data.pending_identity_deletions||0)+'. Failed provider deletions retry automatically.','admin-note'));
-      $('admin-content').replaceChildren(status,grid,card);
+      $('admin-content').replaceChildren(status,grid,renderUsage(data.usage,data.storage_is_ephemeral),card);
     } catch(error){$('admin-content').replaceChildren(element('p',error.message,'form-message'))}
   }
   function view(name) {

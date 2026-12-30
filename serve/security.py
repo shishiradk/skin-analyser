@@ -249,7 +249,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         frames = auth_domain or "'none'"
         response.headers["Content-Security-Policy"] = (
             f"default-src 'none'; script-src 'self' 'wasm-unsafe-eval' {_SCRIPT_SOURCES}{auth_scripts}; worker-src 'self'; style-src 'self' 'unsafe-inline'; "
-            f"img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'{auth_connections}; frame-src {frames}; "
+            f"img-src 'self' blob: data:; font-src 'self'; media-src 'self' blob:; connect-src 'self'{auth_connections}; frame-src {frames}; "
             "base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'"
         )
         # Swagger loads its own external assets; do not apply the homepage script

@@ -4,7 +4,7 @@ import sqlite3
 import time
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from serve import accounts, config, store, firebase_auth
+from serve import accounts, config, store, firebase_auth, usage
 
 router = APIRouter(prefix='/account', tags=['Dashboard'])
 
@@ -162,4 +162,5 @@ def admin(request: Request):
             'models': list(analyzer.loaded) if analyzer else [],
             'model_release': config.MODEL_RELEASE, 'api_version': config.APP_VERSION,
             'training_collection': False, 'photos_stored': False,
-            'pending_identity_deletions': pending_deletions}
+            'pending_identity_deletions': pending_deletions,
+            'usage': usage.summary(), 'storage_is_ephemeral': store.storage_info()['storage_is_ephemeral']}

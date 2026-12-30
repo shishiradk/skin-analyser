@@ -18,7 +18,7 @@ Passwords use unique random salts and scrypt (N=131072, r=8, p=1). Password hash
 
 Mutations require the exact same Origin and, after authentication, a per-session CSRF token. Reads and writes derive ownership from the session; caller-supplied account IDs are not accepted. SQL is parameterized. Responses are no-store. UI data is inserted through textContent/DOM APIs, not interpolated HTML. Public legacy subject-history APIs remain disabled.
 
-`/admin` uses the dashboard shell; `/account/admin` returns aggregate counts, queue status and loaded models only to an account with a server-assigned admin role. It never returns customer usernames, photos or saved results. Registration cannot select an admin role. Once the intended operator has registered, grant access from the server:
+`/admin` uses the dashboard shell; `/account/admin` returns aggregate counts, scans per day, queue status and loaded models only to an account with a server-assigned admin role. It never returns customer usernames, photos or saved results. The scans per day come from `serve/usage.py`: one number for each day, source (phone app, website or other) and outcome, kept for 400 days, with no name, address, photo or score. Registration cannot select an admin role. Once the intended operator has registered, grant access from the server:
 
 ```
 docker exec skin-analyser-local-preview python -m serve.accounts promote YOUR_USERNAME

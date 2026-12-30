@@ -14,7 +14,7 @@ The public site is now separate from the analysis workspace:
 | `/dashboard` | Optional customer account, saved score summaries, comparisons and privacy controls |
 | `/admin` | Restricted aggregate service dashboard; server-granted admin role required |
 
-Design direction confirmed by the owner: warm ivory and charcoal; green mainly indicates successful camera checks. The site uses native fonts, a generated editorial portrait clearly labeled as an illustration, and responsive navigation without a JavaScript menu dependency. No separate Limitations page is provided; necessary accuracy and medical disclosures remain in relevant explanations and results.
+Design direction confirmed by the owner in December 2026: the website looks like the phone app, with the same logo, green, light gray background, rounded cards and buttons. This replaces the earlier ivory and charcoal look. The colours are variables at the top of `serve/assets/site.css`. The site serves its own copies of Inter and Space Grotesk from `serve/assets/fonts/`, a generated editorial portrait clearly labeled as an illustration, and responsive navigation without a JavaScript menu dependency. No separate Limitations page is provided; necessary accuracy and medical disclosures remain in relevant explanations and results.
 
 Customer and service dashboards are now implemented with session authentication, account-owned records, explicit saving, export and deletion. Legacy unauthenticated subject-history APIs remain disabled. See [dashboard implementation and operations](DASHBOARDS.md). Model-training contribution remains deferred.
 

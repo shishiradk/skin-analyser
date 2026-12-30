@@ -12,6 +12,8 @@ The results page has three optional questions about how the visitor's skin feels
 
 Application operational logs contain request timing/status, a bounded request ID and a client network identifier. Scan and subject identifiers are redacted from application paths. Raw Caddy access logging is disabled in the supplied deployment. Container logs rotate with a 20 MB limit and five retained files; the chosen host may additionally retain infrastructure/security logs. [Describe the actual host's logging, retention, access controls and any international transfers.]
 
+We keep daily totals of scans for the operator: how many, whether they came from the phone app, the website or another program, how they ended and how long they took. The source is taken from the browser or app name sent with the request, which is not stored. The totals contain no name, network address, photo, score or answer, and are deleted after 400 days.
+
 We process uploads to provide the requested analysis and operational data to maintain availability and prevent abuse. [Confirm the applicable legal basis and jurisdiction-specific requirements with the operator.] No product advertising, analytics trackers, payments or third-party marketing integrations are included in this release.
 
 The results describe visible facial features using research models. They are estimates, not medical diagnoses or treatment recommendations. Model performance can vary with photo quality, lighting, makeup, skin tone and demographic coverage. Contact a qualified professional about concerning skin changes.

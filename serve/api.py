@@ -51,7 +51,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 
-from serve import config, progress, quality, recommend, schema, security, skin_quiz, store
+from serve import config, progress, quality, recommend, schema, security, skin_quiz, store, usage
 from serve import pages, accounts, dashboard_api, firebase_auth
 from serve.analyzer import SkinAnalyzer
 from serve.inference_queue import InferenceQueue
@@ -88,7 +88,13 @@ async def lifespan(app: FastAPI):
     # why parallel inference on a CPU host is strictly worse than serial.
     def _done(scan_id: str, raw: dict) -> None:
         job = store.get_job(scan_id) or {}          # gone when its subject was erased meanwhile
-        store.finish_job(scan_id, schema.normalise(raw, job.get("skin_answers")), raw=raw)
+        result = schema.normalise(raw, job.get("skin_answers"))
+        store.finish_job(scan_id, result, raw=raw)
+        usage.finished(scan_id, result)
+
+    def _failed(scan_id: str, error: str) -> None:
+        store.fail_job(scan_id, error)
+        usage.failed(scan_id)
 
     app.state.analyzer = None
     app.state.queue = None
@@ -104,7 +110,7 @@ async def lifespan(app: FastAPI):
                 return
             app.state.analyzer = analyzer
             app.state.queue = InferenceQueue(
-                analyzer.analyze, _done, store.fail_job,
+                analyzer.analyze, _done, _failed,
                 workers=config.INFERENCE_WORKERS, max_bytes=config.MAX_QUEUE_BYTES)
             log.info("models loaded=%s missing=%s face=%s device=%s",
                      analyzer.loaded, analyzer.missing, analyzer._face_backend, analyzer.device)
@@ -336,10 +342,12 @@ def _submit(request: Request, arr: np.ndarray, subject_id: Optional[str],
     user = accounts.current(request)
     scan_id = store.create_job(subject_id, tags, account_id=user['id'] if user else None,
                                skin_answers=skin_answers)
+    usage.started(scan_id, request.headers.get("user-agent"))
     try:
         ahead = q.submit(scan_id, arr, max_pending=config.MAX_QUEUE)
     except InferenceQueue.Full:
         store.pop_job(scan_id)
+        usage.refused(scan_id)
         stats = q.stats()
         retry = int(stats["pending"] * stats["avg_seconds"] / 2) + 1
         raise HTTPException(

@@ -3,7 +3,7 @@ from serve.pages import header, footer
 
 
 def render():
-    return '''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Your dashboard · Skin Analyser</title><meta name="robots" content="noindex,nofollow"><link rel="icon" type="image/svg+xml" href="/assets/images/brand-mark.svg"><link rel="stylesheet" href="/assets/site.css"><link rel="stylesheet" href="/assets/dashboard.css"><script defer src="/assets/dashboard.js"></script></head><body class="product-page dashboard-page">''' + header('dashboard') + '''
+    return '''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Your dashboard · Skin Analyser</title><meta name="robots" content="noindex,nofollow"><link rel="icon" type="image/svg+xml" href="/assets/images/brand-mark.svg"><link rel="stylesheet" href="/assets/site.css"><link rel="stylesheet" href="/assets/dashboard.css"><script defer src="/assets/admin-usage.js"></script><script defer src="/assets/dashboard.js"></script></head><body class="product-page dashboard-page">''' + header('dashboard') + '''
 <main id="dashboard-root">
 <p id="page-status" class="dash-loading" role="status">Opening your dashboard…</p>
 <section id="account-gate" class="account-gate" hidden>

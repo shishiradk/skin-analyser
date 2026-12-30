@@ -135,6 +135,8 @@ def test_admin_requires_server_granted_role_and_returns_aggregates(make_client):
     assert result.json()['accounts']==1
     assert user['username'] not in result.text and user['id'] not in result.text
     assert 'scans' not in result.json()
+    counts=result.json()['usage']
+    assert len(counts['days'])==30 and counts['last_7']['total']==0 and counts['last_7']['avg_seconds'] is None
 
 
 def test_account_body_limit_and_auth_rate_limit(make_client):

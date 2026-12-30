@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="description" content="Explore visible skin features with specialist AI models. Guided selfie capture, transparent limitations, and no photo storage.">
-<title>Skin Analyser â€” model test bench</title>
+<title>Skin scan — Skin Analyser</title>
 <style>
 :root{
   --bg:#f4f5f7; --surface:#ffffff; --surface-2:#f8f9fb; --surface-3:#eef0f4;
@@ -194,6 +194,7 @@ header{display:flex;align-items:center;gap:11px;margin-bottom:6px}
 .prob.top .n{color:var(--text-2)}
 .note{margin-top:12px;padding-top:11px;border-top:1px solid var(--border);
   font-size:12px;line-height:1.5;color:var(--text-3)}
+.more{border:0;padding:0;margin-top:10px}.more summary{display:flex;align-items:center;min-height:44px;font-size:13px;color:var(--accent)}.more summary::after{content:"+";margin-left:8px;font-weight:600}.more[open] summary::after{content:"\2212"}.more p{margin-top:8px;font-size:13px;line-height:1.6}
 .note.flag{border-top-color:var(--warn-line);color:var(--warn)}
 .kv{display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:5px 0}
 .kv .k{color:var(--text-2);min-width:0} .kv .v{font-family:var(--mono);font-size:12.5px;text-align:right;
@@ -341,7 +342,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
 
     <p class="banner neutral tiny hidden" id="nocam" style="margin-top:14px">
       <svg><use href="#i-info"/></svg>
-      <span>Live camera is unavailable here â€” <code>getUserMedia</code> needs a secure (HTTPS) origin and a granted permission. Upload a photo instead; on a phone the file picker still offers &ldquo;Take Photo&rdquo;.</span>
+      <span>The live camera is not available here. Allow the camera for this page, or upload a photo instead. On a phone, Upload also lets you take one.</span>
     </p>
   </section>
 
@@ -351,7 +352,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
       <img class="thumb" id="thumb" alt="Selected image preview">
       <div class="meta">
         <p class="name" id="fname">image.jpg</p>
-        <p class="tiny muted mono" id="fmeta">â€”</p>
+        <p class="tiny muted mono" id="fmeta">—</p>
         <button class="link" id="clear">Choose a different image</button>
       </div>
     </div>
@@ -365,8 +366,8 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
     <div class="status">
       <div class="spin"></div>
       <div style="flex:1">
-        <p style="font-weight:600;font-size:14px" id="prog-title">Running the modelsâ€¦</p>
-        <p class="tiny muted" id="prog-sub">Preparing your photo for the specialist models.</p>
+        <p style="font-weight:600;font-size:14px" id="prog-title">Looking at your photo…</p>
+        <p class="tiny muted" id="prog-sub">This usually takes a few seconds.</p>
         <p class="elapsed" id="elapsed" style="margin-top:6px">0.0 s elapsed</p>
       </div>
     </div>
@@ -399,10 +400,12 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
 
     <div id="extras"></div>
 
-    <div class="meta-row">
-      <span id="latency">â€”</span>
-      <span id="loadinfo">â€”</span>
-    </div>
+    <details class="more"><summary>Technical details</summary>
+      <div class="meta-row">
+        <span id="latency">—</span>
+        <span id="loadinfo">—</span>
+      </div>
+    </details>
 
     <div class="row" style="margin-top:16px">
       <button class="btn ghost small" id="again">Run again</button>
@@ -511,7 +514,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
     state.url = URL.createObjectURL(f);
     $("thumb").src = state.url;
     $("fname").textContent = f.name || "capture.jpg";
-    $("fmeta").textContent = kb(f.size) + " Â· " + (f.type || "image");
+    $("fmeta").textContent = kb(f.size) + " · " + (f.type || "image");
     show($("staged"), true);
     show($("results"), false);
     show($("errbox"), false);
@@ -663,8 +666,8 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
     var myGen = ++gen;                          /* resetAll() bumps gen to disown this run */
     $("go").disabled = true; $("again").disabled = true;
     show($("errbox"), false); show($("results"), false); show($("progress"), true);
-    $("prog-title").textContent = "Running the modelsâ€¦";
-    $("prog-sub").textContent = "Preparing your photo for the specialist models.";
+    $("prog-title").textContent = "Looking at your photo…";
+    $("prog-sub").textContent = "This usually takes a few seconds.";
     $("progress").scrollIntoView({ behavior: "smooth", block: "nearest" });
 
     t0 = performance.now();
@@ -677,8 +680,8 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
       var ms = performance.now() - t0;
       $("elapsed").textContent = (ms / 1000).toFixed(1) + " s elapsed";
       if (ms > COLD_AFTER_MS && !queueKnown) {
-        $("prog-title").textContent = "Cold start â€” the Space was asleep, still workingâ€¦";
-        $("prog-sub").textContent = "First request after idle can take about a minute. Warm requests take 5â€“10 s.";
+        $("prog-title").textContent = "The server is waking up…";
+        $("prog-sub").textContent = "The first scan after a quiet time can take about a minute.";
       }
     }, 100);
 
@@ -689,12 +692,11 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
       if (!q) return;
       queueKnown = true;
       if (q.ahead > 0) {
-        $("prog-title").textContent = "In the queue â€” " + q.ahead + " ahead of you";
-        $("prog-sub").textContent = "About " + Math.round(q.eta_seconds) + " s. The server runs one scan at a time; " +
-          "please don't resubmit â€” that only moves you to the back.";
+        $("prog-title").textContent = q.ahead + (q.ahead === 1 ? " scan" : " scans") + " before yours";
+        $("prog-sub").textContent = "About " + Math.round(q.eta_seconds) + " s. Please keep this page open. Sending again puts you at the back.";
       } else {
-        $("prog-title").textContent = "Running the modelsâ€¦";
-        $("prog-sub").textContent = "Your scan is being analysed now (estimated ~" + Math.round(q.eta_seconds || 60) + " s).";
+        $("prog-title").textContent = "Looking at your photo…";
+        $("prog-sub").textContent = "About " + Math.round(q.eta_seconds || 60) + " s.";
       }
     }
     function jsonOf(res) {
@@ -715,6 +717,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
         }
       }
       var detail = r.data && r.data.detail;
+      if (detail && typeof detail.message === "string") detail = detail.message;
       if (detail && typeof detail !== "string") { try { detail = JSON.stringify(detail); } catch (e) { detail = null; } }
       fail(what + " " + r.status,
         detail || (r.txt ? r.txt.slice(0, 240) : "The API rejected the request without a detail message."));
@@ -741,7 +744,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
     if (ctl) getOpts.signal = ctl.signal;
 
     fetch("/v2/scans", opts).then(jsonOf).then(function (r) {
-      if (myGen !== gen) return null;           /* superseded or reset â€” say nothing */
+      if (myGen !== gen) return null;           /* superseded or reset — say nothing */
       if (!r.ok) { httpFail(r, "Server returned"); return null; }
       if (!r.data || !r.data.scan_id) { fail("Unreadable response", "The server replied with something that is not JSON."); return null; }
       showQueue(r.data.queue);
@@ -779,14 +782,14 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
           ". This is a bug in this page, not in the models or the network.");
       }
     }).catch(function (err) {
-      if (myGen !== gen) return;                /* aborted by resetAll â€” not an error to report */
+      if (myGen !== gen) return;                /* aborted by resetAll — not an error to report */
       if (killed) {
-        fail("Timed out after 5 minutes", "The Space did not respond. It may still be waking up â€” wait a moment and try again.");
+        fail("Timed out after 5 minutes", "The server did not answer. Wait a moment and try again.");
       } else if (err && err.name === "AbortError") {
         return;
       } else {
-        fail("Could not reach the API",
-          "The request failed before a reply arrived (network, CORS, or the service is restarting). " +
+        fail("Could not reach the server",
+          "Check your internet connection and try again. " +
           (err && err.message ? "Details: " + err.message : ""));
       }
     }).then(function () {
@@ -820,40 +823,34 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
     /* banners */
     var B = [];
     if (!faceOk) {
-      B.push(banner("red", "No face detected",
-        "The face detector found nothing, so " +
-        (loaded.length ? "the " + loaded.length + " loaded model" + (loaded.length === 1 ? " was" : "s were")
-                       : "the models were") +
-        " fed the whole uncropped image instead of a face crop. Every number below is unreliable â€” " +
-        "retake with your face centred and filling the frame."));
+      B.push(banner("red", "No face found",
+        "The whole photo was used instead, so the numbers below are not reliable. " +
+        "Take it again with your face centred and filling the frame."));
     } else if (haveQuality && q.usable !== true) {
-      B.push(banner("amber", "Results shown, but not trustworthy",
-        "This image failed the quality gate. The models still ran, but the inputs are outside " +
-        "the conditions they were trained on â€” treat the numbers as indicative only."));
+      B.push(banner("amber", "This photo is not clear enough",
+        "The results are shown, but do not trust the numbers. Take a new photo in better light."));
     }
     var warns = (Array.isArray(q.warnings) ? q.warnings : []).filter(function (w) { return w != null && w !== ""; });
     if (warns.length) {
       B.push('<div class="banner amber"><svg><use href="#i-warn"/></svg><div><b>' +
-        (warns.length === 1 ? "Quality warning" : "Quality warnings (" + warns.length + ")") +
+        (warns.length === 1 ? "Photo warning" : "Photo warnings (" + warns.length + ")") +
         '</b><ul style="margin:4px 0 0;padding-left:17px">' +
         warns.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join("") +
         '</ul></div></div>');
     }
     $("banners").innerHTML = B.join("");
 
-    /* quality panel â€” never fabricate a verdict out of a missing block */
+    /* quality panel — never fabricate a verdict out of a missing block */
     if (!haveQuality) {
       $("quality").innerHTML =
         '<div class="banner neutral" style="border:0;background:transparent;padding:0">' +
-        '<svg><use href="#i-info"/></svg><div><b>Quality gate unavailable</b>' +
-        'This deployment returned no <span class="mono">image_quality</span> block, so your photo ' +
-        'was <b>not checked</b>. This is a missing measurement, not a failed one â€” and the absence ' +
-        'of a warning here is not evidence that the photo is good.</div></div>';
+        '<svg><use href="#i-info"/></svg><div><b>Photo quality was not checked</b>' +
+        'The server sent no quality check for this photo. That does not mean the photo is good.</div></div>';
     } else {
       var score = typeof q.score === "number" && isFinite(q.score) ? q.score : null;
       var usable = q.usable === true;
       var html = '<div class="score-head"><div>' +
-        '<div class="score-val">' + (score === null ? "â€”" : pct(score, 0)) + '</div>' +
+        '<div class="score-val">' + (score === null ? "—" : pct(score, 0)) + '</div>' +
         '<p class="tiny muted">Overall capture quality' +
         (checks.length ? ' (mean of the ' + checks.length + ' checks)' : '') + '</p></div>' +
         '<span class="pill ' + (usable ? "pass" : "fail") + '"><svg><use href="#i-' +
@@ -867,7 +864,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
           '<span class="pill ' + (ok ? "pass" : "fail") + '"><svg><use href="#i-' + (ok ? "check" : "x") +
           '"/></svg>' + (ok ? "pass" : "fail") + '</span>' +
           '<span class="lbl">' + esc(c.label || pretty(c.id != null ? c.id : "check")) + '</span>' +
-          '<span class="val">' + esc(c.value != null ? c.value : "â€”") + '</span></div>';
+          '<span class="val">' + esc(c.value != null ? c.value : "—") + '</span></div>';
         if (!ok && c.hint) html += '<p class="hint"><span></span>' + esc(c.hint) + '</p>';
         html += '</li>';
       });
@@ -904,7 +901,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
       ? Object.keys(d._crop_regime).map(function (k) { return k + "=" + d._crop_regime[k]; }).join(" ")
       : "";
     $("loadinfo").textContent = (total ? loaded.length + " of " + total + " models loaded" : "model set unknown") +
-      (crops ? " Â· crops: " + crops : "");
+      (crops ? " · crops: " + crops : "");
 
     show($("results"), true);
     $("results").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -921,13 +918,18 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
       (lowConf ? '<span class="chip">low confidence</span>' : '') + '</div>';
   }
 
+  /* The technical part of a card: always there, closed until someone wants it. */
+  function more(html) {
+    return '<details class="more"><summary>How this was measured</summary>' + html + '</details>';
+  }
+
   function confBar(v, caption) {
     if (typeof v !== "number" || !isFinite(v)) return "";
     var w = Math.max(0, Math.min(1, v));
     return '<div class="conf"><div class="bar ' + barTone(w) + '"><i style="width:' + pct(w) + '"></i></div>' +
       '<span class="n">' + pct(w, 0) + '</span></div>' +
       '<p class="tiny muted" style="margin-top:5px">' +
-      esc(caption || "Model confidence in the selected class") + '</p>';
+      esc(caption || "How sure the model is") + '</p>';
   }
 
   function probs(obj, order) {
@@ -949,7 +951,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
 
   function cardSkin(m) {
     return '<div class="mcard">' + head("Skin type", m.low_confidence) +
-      '<div class="headline"><span class="big">' + esc(m.label || "â€”") + '</span></div>' +
+      '<div class="headline"><span class="big">' + esc(m.label || "—") + '</span></div>' +
       confBar(m.confidence) +
       probs(m.probabilities, ["oily", "dry", "normal"]) +
       '<p class="note flag"><b style="display:inline">Experimental.</b> On 584 photos it had never seen, this ' +
@@ -963,19 +965,19 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
        clear-skinned person the word "mild" without saying that is misleading. */
     var floor = (g === 0);
     return '<div class="mcard">' + head("Acne severity", m.low_confidence) +
-      '<div class="headline"><span class="big">' + esc(m.label || "â€”") + '</span>' +
+      '<div class="headline"><span class="big">' + esc(m.label || "—") + '</span>' +
       (g !== null ? '<span class="unit mono">grade ' + esc(g) + ' of 3' + (floor ? ' &mdash; lowest' : '') + '</span>' : '') + '</div>' +
       (floor ? '<p class="tiny" style="margin:4px 0 6px;padding:6px 8px;border-left:3px solid var(--accent);background:var(--panel-2,rgba(0,0,0,.04))">' +
         '<b>&ldquo;Mild&rdquo; is the lowest grade this scale has.</b> Every face it was trained on had ' +
         'some acne, so there is no &ldquo;clear&rdquo; grade &mdash; skin with no acne lands here. ' +
         'Read grade&nbsp;0 as <b>clear to mild</b>.</p>' : '') +
       confBar(m.confidence) +
-      probs(m.probabilities, ["mild", "moderate", "severe", "very_severe"]) +
-      '<p class="note">DINOv2 ViT-B/14, 4 ordinal grades on real clinician-style labels. ' +
+      more(probs(m.probabilities, ["mild", "moderate", "severe", "very_severe"]) +
+      '<p>DINOv2 ViT-B/14, 4 ordinal grades on real clinician-style labels. ' +
       '<b>83.45%</b> exact-grade accuracy on the held-out validation split, where <b>every one of ' +
       'the 290 validation images landed within one grade</b> of its label. That is an observed ' +
-      'result on one 290-image val set, not a guarantee for your photo â€” read the output as a ' +
-      'bucket, with the neighbouring bucket plausible.</p></div>';
+      'result on one 290-image val set, not a guarantee for your photo — read the output as a ' +
+      'bucket, with the neighbouring bucket plausible.</p>') + '</div>';
   }
 
   function cardAge(m) {
@@ -983,17 +985,17 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
     var lo = isFinite(a) && isFinite(e) ? num(a - e, 0) : null;
     var hi = isFinite(a) && isFinite(e) ? num(a + e, 0) : null;
     return '<div class="mcard">' + head("Apparent age", false) +
-      '<div class="headline"><span class="big mono">' + (isFinite(a) ? num(a, 0) : "â€”") + '</span>' +
+      '<div class="headline"><span class="big mono">' + (isFinite(a) ? num(a, 0) : "—") + '</span>' +
       '<span class="unit">yrs</span>' +
-      (isFinite(e) ? '<span class="unit mono">&plusmn;' + num(e, 0) + ' yrs (model MAE)</span>' : '') +
+      (isFinite(e) ? '<span class="unit mono">&plusmn;' + num(e, 0) + ' yrs</span>' : '') +
       (m.crop_regime ? '<span class="tag">crop ' + esc(m.crop_regime) + '</span>' : '') +
       '</div>' +
-      (lo !== null ? '<div class="kv"><span class="k">Typical error band</span><span class="v">' +
-        lo + 'â€“' + hi + ' yrs</span></div>' : '') +
-      '<p class="note">VOLO-d1 with MiVOLO initialisation, regression head. Mean absolute error ' +
+      (lo !== null ? '<div class="kv"><span class="k">Likely range</span><span class="v">' +
+        lo + '–' + hi + ' yrs</span></div>' : '') +
+      more('<p>VOLO-d1 with MiVOLO initialisation, regression head. Mean absolute error ' +
       '<b>' + (isFinite(e) ? num(e, 0) : "about 4") + ' years</b> on held-out faces, so the tenths ' +
       'digit would be noise and is not shown. This is an estimate of <em>apparent</em> age with a ' +
-      'several-year typical miss, never an exact age.</p></div>';
+      'several-year typical miss, never an exact age.</p>') + '</div>';
   }
 
   function cardWrinkle(m) {
@@ -1009,7 +1011,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
     var verdict = '';
     if (isFinite(cov) && thr && cov < thr[0]) {
       verdict = '<p class="tiny" style="margin:4px 0 6px;padding:6px 8px;border-left:3px solid var(--accent);background:var(--panel-2,rgba(0,0,0,.04))">' +
-        '<b>No wrinkle structure found.</b> ' + num(cov, 2) + '% of the face was flagged, below the ' +
+        '<b>No lines found.</b> ' + num(cov, 2) + '% of the face was flagged, below the ' +
         num(thr[0], 2) + '% line for &ldquo;none&rdquo;.</p>';
     }
     /* The mask-probability number confused people when shown as a bar next to "none": with
@@ -1022,22 +1024,23 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
         ((isFinite(cov) && cov < 0.5) ? ' &mdash; and with this little flagged, not informative' : '') + '.</p>'
       : '';
     return '<div class="mcard">' + head("Wrinkles", m.low_confidence) +
-      '<div class="headline"><span class="big">' + esc(m.label || "â€”") + '</span>' +
+      '<div class="headline"><span class="big">' + esc(m.label || "—") + '</span>' +
       (sc !== null ? '<span class="unit mono">severity ' + esc(sc) + ' of 3</span>' : '') + '</div>' +
       verdict +
-      (isFinite(cov) ? '<div class="kv" style="margin-top:6px"><span class="k">Mask coverage of face area</span>' +
+      (isFinite(cov) ? '<div class="kv" style="margin-top:6px"><span class="k">Lines cover this much of the face</span>' +
         '<span class="v">' + num(cov, 2) + '%</span></div>' : '') +
-      scale +
-      '<p class="tiny muted" style="margin-top:3px">Severity is this mask&rsquo;s coverage sorted into ' +
-      '<b>quartiles of the FFHQ-Wrinkle training distribution</b> â€” &ldquo;severe&rdquo; means ' +
+      '<p class="tiny muted" style="margin-top:6px">Compared with the photos the model learned from. Not a medical grade.</p>' +
+      more(scale +
+      '<p>Severity is this mask&rsquo;s coverage sorted into ' +
+      '<b>quartiles of the FFHQ-Wrinkle training distribution</b> — &ldquo;severe&rdquo; means ' +
       '&ldquo;top quartile of that dataset&rdquo;, not a clinical grade.</p>' +
       technical +
       (m.method ? '<div class="kv" style="margin-top:8px"><span class="k">Method</span>' +
         '<span class="v" style="max-width:60%">' + esc(m.method) + '</span></div>' : '') +
-      '<p class="note">U-Net++ segmentation, trained on <b>1000 real human-annotated masks</b> ' +
+      '<p>U-Net++ segmentation, trained on <b>1000 real human-annotated masks</b> ' +
       '(FFHQ-Wrinkle). Against the held-out masks, <b>95.5% of predictions fell within one ' +
       'quartile bucket</b>; exact-bucket agreement is 60.5%, because the quartile boundaries are ' +
-      'arbitrary cut points on a continuous measurement.</p></div>';
+      'arbitrary cut points on a continuous measurement.</p>') + '</div>';
   }
 
   /* ---------- rule-based: skin tone + beta checks (serve/concerns.py) ---------- */
@@ -1052,10 +1055,10 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
     var reasons = Array.isArray(t.reliability_reasons) ? t.reliability_reasons : [];
     return '<div class="mcard">' + head("Skin tone", low) +
       '<div class="kv"><span class="k">Tone in this photo</span><span class="v">' + esc(t.category || "—") + '</span></div>' +
-      '<div class="kv"><span class="k">ITA angle</span><span class="v">' + num(t.ita_degrees, 0) + '°' +
-      (r ? ' <span class="muted">(regions ' + num(r[0], 0) + '° to ' + num(r[1], 0) + '°)</span>' : '') + '</span></div>' +
       (low ? '<p class="note flag">Less reliable on this photo because ' + esc(reasons.join("; ")) + '.</p>' : '') +
-      '<p class="note">' + esc(t.note || "") + ' No model: this is standard colour maths (ITA) on your cheek and chin skin.</p></div>';
+      more('<div class="kv"><span class="k">ITA angle</span><span class="v">' + num(t.ita_degrees, 0) + '°' +
+      (r ? ' <span class="muted">(regions ' + num(r[0], 0) + '° to ' + num(r[1], 0) + '°)</span>' : '') + '</span></div>' +
+      '<p>' + esc(t.note || "") + ' No model: this is standard colour maths (ITA) on your cheek and chin skin.</p>') + '</div>';
   }
 
   var BETA_NAMES = { under_eye_darkness: "Under-eye darkness", dark_spots: "Spots", redness: "Redness", pores: "Pores" };
@@ -1078,13 +1081,16 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
       var rr = (b.reliability === "low" && Array.isArray(b.reliability_reasons) && b.reliability_reasons.length)
         ? '<p class="hint"><span></span>Less reliable here: ' + esc(b.reliability_reasons.join("; ")) + '.</p>' : '';
       return '<li><div class="chk-top"><span class="lbl">' + BETA_NAMES[k] + '</span><span class="val">' + esc(b.display || "") + '</span></div>' +
-        '<p class="tiny muted" style="margin-top:3px">' + esc(betaValue(k, b)) + '. ' + esc(b.limits || "") + '</p>' + rr + '</li>';
+        rr + '</li>';
     }).join("");
-    var nm = (notMeasured && notMeasured.puffiness) ? '<p class="tiny muted" style="margin-top:8px"><b>Puffiness</b> is not measured: ' + esc(notMeasured.puffiness) + '</p>' : '';
-    return '<div class="mcard" id="beta-card"><div class="mhead"><h3>Beta checks</h3><span class="chip">beta · not validated</span></div>' +
-      '<p class="tiny muted" style="margin:-4px 0 10px">Simple measurements of this photo, with no trained model and no ' +
-      'check yet against graded photos. Use them to compare your own scans taken with the same phone and light, ' +
-      'not to compare with other people.</p><ul class="checks">' + rows + '</ul>' + nm + '</div>';
+    var how = Object.keys(BETA_NAMES).filter(function (k) { return beta[k] && beta[k].status === "ok"; }).map(function (k) {
+      return '<p><b>' + BETA_NAMES[k] + ':</b> ' + esc(betaValue(k, beta[k])) + '. ' + esc(beta[k].limits || "") + '</p>';
+    }).join("");
+    var nm = (notMeasured && notMeasured.puffiness) ? '<p><b>Puffiness</b> is not measured: ' + esc(notMeasured.puffiness) + '</p>' : '';
+    return '<div class="mcard" id="beta-card"><div class="mhead"><h3>Early checks</h3><span class="chip">beta · not validated</span></div>' +
+      '<p class="tiny muted" style="margin:-4px 0 10px">Not yet tested against photos graded by experts. ' +
+      'Compare only your own scans, taken with the same phone and light.</p><ul class="checks">' + rows + '</ul>' +
+      (how || nm ? more(how + nm) : '') + '</div>';
   }
 
   function cardRegions(m) {
@@ -1115,18 +1121,19 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
     var says = (typeof m.measures === "string" && m.measures) ? m.measures
              : (typeof m.note === "string" && m.note) ? m.note : "";
 
-    return '<div class="mcard">' + head("T-zone / facial-region segmentation", false) +
-      '<p class="tiny muted" style="margin:-4px 0 10px">Share of the <b>face crop</b> assigned to each ' +
-      'region class â€” these are fractions of the cropped face the segmenter was given, not of the ' +
-      'photo you uploaded.</p>' +
+    return '<div class="mcard">' + head("Face regions", false) +
+      '<p class="tiny muted" style="margin:-4px 0 10px">Where your T-zone is. This does not measure oil.</p>' +
       bar + leg +
+      more('<p>Share of the <b>face crop</b> assigned to each ' +
+      'region class — these are fractions of the cropped face the segmenter was given, not of the ' +
+      'photo you uploaded.</p>' +
       (rows ? '<div style="margin-top:10px">' + rows + '</div>' : '') +
-      (says ? '<p class="tiny muted" style="margin-top:8px">' + esc(says) + '</p>' : '') +
-      '<p class="note flag"><b style="display:inline">Anatomical proxy â€” not a measurement of oiliness.</b> ' +
+      (says ? '<p>' + esc(says) + '</p>' : '') +
+      '<p><b>Anatomical proxy — not a measurement of oiliness.</b> ' +
       'This model&rsquo;s training labels were generated by a geometric rule (&ldquo;top 35% of the skin ' +
       'bounding box plus the nose is the T-zone&rdquo;). Its mIoU of 0.932 measures how faithfully it ' +
-      'reproduces that rule â€” no sebum or oil was ever measured, at training time or now. ' +
-      'Nothing here says whether your skin is oily or dry.</p></div>';
+      'reproduces that rule — no sebum or oil was ever measured, at training time or now. ' +
+      'Nothing here says whether your skin is oily or dry.</p>') + '</div>';
   }
 
   setTab("upload");
@@ -1164,8 +1171,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
     var anyBeta = layers.some(function (l) { return l.beta; });
     var noMap = (ov && typeof ov.no_map_reason === "string") ? ov.no_map_reason : "";
     return '<div class="mcard" id="fm-card">' + head("Face map", false) +
-      '<p class="tiny muted" style="margin:-4px 0 10px">Where the models found each region on your photo. ' +
-      'Tap a colour to show or hide it.</p>' +
+      '<p class="tiny muted" style="margin:-4px 0 10px">Tap a colour to show or hide it.</p>' +
       '<div class="fm-stage"><canvas id="fm-canvas" role="img" aria-label="Your photo with the analysis regions drawn on it"></canvas></div>' +
       '<div class="fm-toggles" id="fm-toggles">' + tog + '</div>' +
       '<div class="fm-ctl">' +
