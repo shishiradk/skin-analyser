@@ -195,15 +195,23 @@ that it had never seen, mostly front-facing, each graded 0-5 for acne by one per
 | Grade 3 or more from the rest (11 people) | 0.69 (0.45-0.89) |
 | Grade 4 or more from the rest (4 people) | 0.98 (0.95-1.00) |
 
-So it catches strong acne and does not see a few pimples. The scan calls a score under 25 "clear":
-26 of the 30 people with grade 2 and 5 of the 7 with grade 3 got that word. The code is fine; the same
-code follows ACNE04's own grades closely.
+So it catches strong acne and does not see a few pimples. A score under 25 used to read "clear", and 26
+of the 30 people with grade 2 and 5 of the 7 with grade 3 got that word. It now reads "clear to mild".
+The code is fine; the same code follows ACNE04's own grades closely.
 
 **Why.** The training photos are not like a phone photo.
 - They are taken from the side in a clinic, and every face has acne. There is no front view and no
   clear skin.
 - 71% of the "very severe" photos are small web pictures, against 3-5% of the two lowest grades. The
   model can use a small, soft picture as a sign of bad acne.
+
+**It also sees acne where there is none.** We ran it on 141 other people (press, portrait and stock photos,
+and 27 phone photos from a salon), graded by two AI graders. 121 of them have no breakouts or next to none,
+and the model gave 59 of those a score of 25 or more, where the routine starts to advise acne treatment. On
+the photos that pass our own photo check it was 28 of 56. The 18 highest were looked at: mostly older faces
+with wrinkles, freckles or red skin. On the killa92 photos it was rare (7 of 101 people without acne), so how
+often it happens depends on who is in the photo. Moving the limit is no cure: at 35 the wrong ones fall from
+59 to 26, but of the 23 people with grade 3 or more it then finds 8 instead of 12.
 
 **What helps: look for pimples instead of grading the whole face.** ACNE04 also has a box round every
 pimple. We taught a small model on top of a frozen image model whether a 16-pixel patch of the face
@@ -234,11 +242,17 @@ pimples are in the side views. Compared at the same number of false alarms:
 
 The last row was learned from killa92 itself, always tested on photos left out, so it must not ship
 ([TRAINING-RUNBOOK](TRAINING-RUNBOOK.md)). It shows what 100-150 of our own graded photos should bring,
-and they are the same photos the other concerns need ([NEW-CONCERNS](NEW-CONCERNS.md)). The collection
-kit in `collect/` does not ask graders about acne yet, so add that before collecting. The numbers are
-small and there was one grader, so read the counts as a direction, not as a promise.
+and they are the same photos the other concerns need ([NEW-CONCERNS](NEW-CONCERNS.md)). The
+collection kit in `collect/` grades acne too since 2026-12-30. The numbers are small and there was one
+grader, so read the counts as a direction, not as a promise.
 
-**Until then,** read a low acne score as "no strong acne seen", not as "clear skin".
+**A better reader is built, but switched off.** The skin reader learned from AI grades instead of ACNE04's. On
+196 photos graded by a person it agrees with that person at 0.67, where this model has 0.15; on 56 ACNE04
+faces it never saw it agrees with the dermatologists at 0.82. What it can do, what is not proven and why it is
+off: [NEW-CONCERNS](NEW-CONCERNS.md#ai-graders-as-teachers-the-skin-reader-2026-12-30).
+
+**Until then,** read a low acne score as "no strong acne seen", not as "clear skin", and a score of 25-50 on an
+older or freckled face with doubt.
 
 ---
 

@@ -75,6 +75,7 @@ def main() -> int:
 
     an = SkinAnalyzer(checkpoint_dir=a.checkpoints)
     scores: Dict[str, Dict[str, List[float]]] = {m: {} for m in METRICS}
+    readers: Dict[str, str] = {}               # which reader made the scores; the band is only for that one
     dropped = 0
     for person in sorted(p for p in Path(a.folder).iterdir() if p.is_dir()):
         for img in sorted(f for f in person.iterdir() if f.suffix.lower() in IMAGE_EXT):
@@ -87,9 +88,11 @@ def main() -> int:
                 v = (by_id.get(mid) or {}).get(field)
                 if isinstance(v, (int, float)):
                     scores[name].setdefault(person.name, []).append(float(v))
+                    if by_id[mid].get("reader"):
+                        readers[name] = by_id[mid]["reader"]
 
     out = {"n_subjects": len({p for g in scores.values() for p in g}),
-           "dropped_by_quality_gate": dropped,
+           "dropped_by_quality_gate": dropped, "readers": readers,
            "metrics": {m: stats(g) for m, g in scores.items()}}
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(out, indent=2))

@@ -1,6 +1,6 @@
 """
 Consent-based photo collection and grading for the face concerns we cannot yet measure well:
-under-eye dark circles, puffiness / eye bags, spots, redness and pores. Built for a GLOBAL
+under-eye dark circles, puffiness / eye bags, spots, redness, pores and acne. Built for a GLOBAL
 participant pool (every skin tone, age, sex and region), with South Asia as one region of many.
 
 Run it on YOUR machine or a private server, never on the public Space:
@@ -17,7 +17,7 @@ Run it on YOUR machine or a private server, never on the public Space:
 Everything is stored under COLLECT_DATA_DIR (default ./collect_data, git-ignored):
     participants.jsonl   one consent record per person (no name, no email, no phone)
     photos.jsonl         one row per accepted photo (quality score, pose, size)
-    labels.jsonl         one row per rater grade (five attributes, 0-4 each)
+    labels.jsonl         one row per rater grade (six attributes, 0-4 each)
     deletions.jsonl      participant ids that were deleted (ids only)
     images/              JPEGs re-encoded WITHOUT EXIF (no GPS, no device tags)
 
@@ -58,7 +58,8 @@ ADMIN_TOKEN = os.environ.get("COLLECT_ADMIN_TOKEN", "")
 HERE = Path(__file__).resolve().parent
 YUNET = HERE.parent / "models" / "yunet.onnx"
 
-# Five attributes, each 0-4. "eye" ones are graded on the eye strip, "face" ones on the face.
+# Six attributes, each 0-4. "eye" ones are graded on the eye strip, "face" ones on the face.
+# New ones go last, so the columns of older exports keep their place.
 GRADES = {
     "dark_circles": ["0 none: under-eye same colour as cheek",
                      "1 faint: slightly darker, only noticed when looking for it",
@@ -85,9 +86,14 @@ GRADES = {
               "2 mild: visible on the nose and inner cheeks",
               "3 moderate: clearly visible on nose and cheeks",
               "4 marked: large pores across the cheeks"],
+    "acne": ["0 none: no pimples, blackheads or whiteheads",
+             "1 almost clear: a few blackheads or whiteheads, at most one small pimple",
+             "2 mild: some blackheads or whiteheads and a few pimples",
+             "3 moderate: many blackheads or whiteheads, several pimples, at most one large deep one",
+             "4 severe: pimples over much of the face, or several large deep ones"],
 }
 EYE_ATTRS = ("dark_circles", "puffiness")
-FACE_ATTRS = ("dark_spots", "redness", "pores")
+FACE_ATTRS = ("dark_spots", "redness", "pores", "acne")
 LANG_RE = r"^[a-z]{2,3}(-[A-Za-z]{2,4})?$"
 
 # Optional questions on the consent page. Nothing here identifies a person on its own; region

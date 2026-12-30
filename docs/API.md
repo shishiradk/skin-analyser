@@ -290,8 +290,9 @@ an app update.
 ```json
 { "id": "acne", "name": "Breakouts", "type": "severity",
   "score": 12.0,               // 0–100, for a bar
-  "category": "clear",         // ← THE WORD TO DISPLAY  (clear / mild / moderate / marked)
-  "display": "clear",          //   same value, explicit alias
+  "category": "clear",         // a code to switch on  (clear / mild / moderate / marked)
+  "display": "clear to mild",  // ← THE WORDS TO SHOW; on acne the lowest band is "clear to mild"
+  "reader": "acne-v1",         // how this score was made; compare scores only when this is the same
   "grade": 0, "grade_max": 3,  // raw ordinal grade on the training scale, 0 = lowest
   "grade_label": "mild",       // the training-scale word - do NOT show this one to users
   "scale_note": "…",           // why: see below
@@ -301,12 +302,19 @@ an app update.
   "basis": "…" }
 ```
 
-**Display `category`, never `grade_label`.** The acne training scale has **no "clear" grade**
+**Show `display`, never `grade_label`.** The acne training scale has **no "clear" grade**
 — every training face had some acne — so a person with perfectly clear skin gets
 `grade_label: "mild"` (it is the lowest word the model has). `category` is computed from the
-whole probability distribution and *does* have a `clear` band: the example above is a clear
-face, and `category` says so while `grade_label` says "mild". Showing "mild acne" to a clear-
+whole probability distribution and *does* have a `clear` band. Showing "mild acne" to a clear-
 skinned user is the single most likely complaint you will get; this is how you avoid it.
+
+The words for that band are "clear to mild", not "clear", because the model often misses mild acne
+on ordinary photos ([01-acne-severity](01-acne-severity.md), section 5). Do not tell a person their skin
+is clear from this score.
+
+**Compare acne scores only when `reader` is the same.** A new model scores the same skin differently.
+When `reader` changes, start a new trend instead of showing "better" or "worse". The progress
+endpoint already does this and says how many older scans it left out (`older_scans_not_compared`).
 
 `wrinkle` additionally carries `coverage_percent`; its `category` and `grade_label` agree
 because that scale does start at `none`. When `low_confidence` is true, soften the display
@@ -469,6 +477,19 @@ The v2 envelope adds a `skin_tone` metric (type `scalar`) and one metric of type
 that ran, all with `validated: false`, plus `abstained`. Show beta values with a beta label and
 never as a grade. Details and how reliable each one is: `docs/NEW-CONCERNS.md`.
 
+**If the server runs with `SKIN_READER=1`** (off by default), one model reads breakouts, redness, pores
+and dark circles instead of the acne model and three of the rules. `dark_spots` stays with its rule. The
+shape of the answer stays the same, with these differences:
+
+| | Off (today) | On |
+|---|---|---|
+| `acne.reader` | `"acne-v1"` | `"acne-v2"` |
+| `acne.confidence` | a number | `null`: this model gives no confidence, so do not show one |
+| `under_eye_darkness`, `redness`, `pores` | `value` is a difference in lightness, a share of skin or a count; no `reader`; often `abstained` | `value` is 0-100, `unit` is `"score, 0-100"`, `reader` is `"under-eye-v2"`, `"redness-v2"` or `"pores-v2"` |
+
+Show `display` in both cases. A photo in which the eyes are not found is still read in the old way, so
+check `reader` on every scan, not once per server.
+
 ## Photo guidance to build into the capture screen
 
 The quality checks fail for predictable reasons. Prevent them before upload:
@@ -505,5 +526,5 @@ Breaking changes will go to `/v3/` with `schema_version: "3.0"`; v2 keeps servin
 
 - Store or return the photo. Analysed in memory, discarded.
 - Name a disease. It reports cosmetic appearance signals only.
-- Measure dark circles, pigmentation, redness, pores, or oil/sebum — see `GET /v2/metrics`
-  → `not_measured` for why. Don't invent UI for these.
+- Measure puffiness, moisture, oil/sebum, radiance or sagging — see `GET /v2/metrics` →
+  `not_measured` for why. Don't invent UI for these.

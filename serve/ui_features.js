@@ -368,6 +368,8 @@
             .map(function (t) { return [t.created_at, t.values[m[0]]]; });
           var vals = pts.map(function (q) { return q[1]; });
           var lo = m[2] != null ? m[2] : Math.min.apply(null, vals) - 5, hi = m[3] != null ? m[3] : Math.max.apply(null, vals) + 5;
+          if (e.older_scans_not_compared) h += '<p class="tiny muted">' + esc(e.name) + ': ' + esc(e.older_scans_not_compared) +
+            ' older scan' + (e.older_scans_not_compared === 1 ? ' was' : 's were') + ' scored in an older way, so this trend starts again.</p>';
           h += '<div class="trend"><span class="nm">' + esc(e.name) + ' <span class="mono muted" style="font-weight:500">' +
             esc(e.latest) + m[1] + '</span></span>' + verdictText(e.change_since_previous, m[1]) + spark(pts, lo, hi) +
             (e.change_since_first ? '<span class="tiny muted" style="grid-column:1/-1">Since your first scan: ' +
@@ -415,10 +417,11 @@
     function row(k, v) { rows.push('<tr><th>' + esc(k) + '</th><td>' + v + '</td></tr>'); }
     if (d.skin_type) row("Skin type", esc(d.skin_type.label) + " (" + Math.round(d.skin_type.confidence * 100) + "% confidence)");
     if (r && r.skin_type) row("Skin type (your answers)", esc(r.skin_type.label || "not clear"));
-    if (d.acne && d.acne.probabilities) {
+    if (d.acne && d.acne.reader) row("Breakouts", Math.round(d.acne.score) + "/100 (" + esc(d.acne.display) + ")");
+    else if (d.acne && d.acne.probabilities) {
       var o = ["mild", "moderate", "severe", "very_severe"], ex = 0;
       o.forEach(function (k, i) { ex += (d.acne.probabilities[k] || 0) * i; });
-      var sc = Math.round(ex / 3 * 100), cat = ["clear", "mild", "moderate", "marked"][Math.min(3, Math.floor(sc / 25))];
+      var sc = Math.round(ex / 3 * 100), cat = ["clear to mild", "mild", "moderate", "marked"][Math.min(3, Math.floor(sc / 25))];
       row("Breakouts", sc + "/100 (" + cat + ")");
     }
     if (d.wrinkle) row("Lines", esc(d.wrinkle.label) + " &middot; " + esc(d.wrinkle.coverage_percent) + "% coverage (compared with the FFHQ dataset, not a clinical grade)");

@@ -3,6 +3,7 @@ calibration, wrinkle band margin, routine rules, ingredient check, progress and 
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -135,6 +136,15 @@ def test_routine_refuses_bad_photo():
     env = _env(image_quality={"usable": False})
     assert env["recommendations"]["status"] == "retake"
     assert env["recommendations"]["ingredients"] == []
+
+
+def test_a_low_acne_score_does_not_promise_clear_skin():
+    # the model misses most mild acne on ordinary photos (docs/01-acne-severity.md, section 5)
+    env = _env(acne={"probabilities": {"mild": 0.95, "moderate": 0.05, "severe": 0.0, "very_severe": 0.0}})
+    m = next(x for x in env["metrics"] if x["id"] == "acne")
+    assert m["category"] == "clear" and m["display"] == "clear to mild"
+    report = (Path(__file__).resolve().parents[1] / "serve" / "ui_features.js").read_text(encoding="utf-8")
+    assert 'cat = ["clear to mild", "mild", "moderate", "marked"]' in report
 
 
 def test_severe_acne_refers_instead_of_escalating():

@@ -3,7 +3,7 @@ Do the raters agree well enough to train on their grades? Run BEFORE training an
 
     python -m eval.rater_agreement labels.csv [--out reports/rater_agreement.json] [--mean labels_mean.csv]
 
-labels.csv is collect/'s export (file, participant_id, rater, the five 0-4 grades,
+labels.csv is collect/'s export (file, participant_id, rater, the six 0-4 grades,
 cannot_grade, monk, fitzpatrick_self, region). Reports, per attribute and per Monk group
 (1-3, 4-5, 6-7, 8-10), because graders can agree well on light skin and poorly on dark skin:
   * Krippendorff's alpha (interval) across all raters - handles missing grades
@@ -31,7 +31,7 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
-ATTRS = ("dark_circles", "puffiness", "dark_spots", "redness", "pores")
+ATTRS = ("dark_circles", "puffiness", "dark_spots", "redness", "pores", "acne")
 MONK_GROUPS = {"1-3": (1, 3), "4-5": (4, 5), "6-7": (6, 7), "8-10": (8, 10)}
 
 

@@ -5,6 +5,7 @@ import csv
 import importlib
 import io
 import json
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -99,17 +100,17 @@ def test_grade_export_and_delete(kit):
     for kind in ("strip", "face"):
         s = c.get(f"/api/{kind}/{f1}?token=secret-token")
         assert s.status_code == 200 and s.headers["content-type"] == "image/jpeg"
-    g = {"dark_circles": 2, "puffiness": 1, "dark_spots": 0, "redness": 3, "pores": 1}
+    g = {"dark_circles": 2, "puffiness": 1, "dark_spots": 0, "redness": 3, "pores": 1, "acne": 4}
     assert c.post("/api/label", json={"token": "secret-token", "rater": "R1", "file": f1, **g}).json()["saved"]
     assert c.post("/api/label", json={"token": "secret-token", "rater": "R2", "file": f1,
                                       **{**g, "dark_circles": 9}}).status_code == 400
     assert c.post("/api/label", json={"token": "secret-token", "rater": "R2", "file": f1,
-                                      "dark_circles": 1}).status_code == 400   # all five needed
+                                      "dark_circles": 1}).status_code == 400   # all six needed
     assert c.get("/api/next?token=secret-token&rater=R1").json()["done"] is True
     csv_text = c.get("/api/export?token=secret-token").text
     head, row = csv_text.splitlines()[:2]
-    assert head.startswith("file,participant_id,rater,dark_circles,puffiness,dark_spots,redness,pores")
-    assert row == f"{f1},{pid},R1,2,1,0,3,1,,8,VI,Sub-Saharan Africa"
+    assert head.startswith("file,participant_id,rater,dark_circles,puffiness,dark_spots,redness,pores,acne,")
+    assert row == f"{f1},{pid},R1,2,1,0,3,1,4,,8,VI,Sub-Saharan Africa"
     st = c.get("/api/stats?token=secret-token").json()
     assert st["monk_groups"]["8-10"]["people"] == 1 and st["by_region"] == {"Sub-Saharan Africa": 1}
     d = c.post("/api/delete", json={"deletion_code": code}).json()
@@ -117,6 +118,15 @@ def test_grade_export_and_delete(kit):
     assert not (data / "images" / f1).exists()
     assert f1 not in c.get("/api/export?token=secret-token").text
     assert c.post("/api/delete", json={"deletion_code": code}).status_code == 404
+
+
+def test_every_grade_has_a_place_on_the_page_and_in_the_checks():
+    from collect import app as A
+    page = (Path(A.__file__).parent / "pages" / "label.html").read_text(encoding="utf-8")
+    assert set(A.GRADES) == set(A.EYE_ATTRS + A.FACE_ATTRS) == set(RA.ATTRS)
+    for k, words in A.GRADES.items():
+        assert f'id="g_{k}"' in page, k                       # without it the page stops working
+        assert [w[0] for w in words] == list("01234"), k
 
 
 def test_alpha_perfect_and_random():

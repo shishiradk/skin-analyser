@@ -54,11 +54,13 @@ try:                      # package import (uvicorn serve.api:app)
     from . import concerns
     from . import lighting
     from . import config
+    from . import skin_reader
 except ImportError:       # flat/script import
     import quality
     import concerns
     import lighting
     import config
+    import skin_reader
 
 # Rule-based skin tone + beta checks (serve/concerns.py). On by default; BETA_CONCERNS=0 turns
 # them off (the models are unaffected).
@@ -566,6 +568,9 @@ class SkinAnalyzer:
         self._face_backend: Optional[str] = None
         self._face_detector = self._build_face_detector()
         self._load_all()
+        self.skin_reader: Optional[skin_reader.SkinReader] = None
+        if config.SKIN_READER:
+            self._load_skin_reader()
 
     # -- loading ------------------------------------------------------------
     def _find(self, names: List[str]) -> Optional[Path]:
@@ -682,6 +687,28 @@ class SkinAnalyzer:
             except Exception as e:  # one bad/missing model must not kill the rest
                 warnings.warn(f"[{key}] failed to load {path.name}: {e}")
                 self.missing.append(key)
+
+    def _load_skin_reader(self) -> None:
+        """Optional and switched on by SKIN_READER=1. Without it, or if its file is bad, the acne
+        model and the colour rules do the work as before."""
+        path = self._find([skin_reader.FILE_NAME])
+        try:
+            if path is None:
+                raise FileNotFoundError(f"{skin_reader.FILE_NAME} is not in {self.dir}")
+            self.skin_reader = skin_reader.SkinReader(path, self.device)
+            self.loaded.append("skin_reader")
+        except Exception as e:
+            warnings.warn(f"[skin_reader] failed to load: {e}")
+            self.missing.append("skin_reader")
+
+    def _read_skin(self, image_rgb: np.ndarray, lm) -> Dict[str, Dict]:
+        if self.skin_reader is None or lm is None:      # it needs the eyes to level the face
+            return {}
+        try:
+            return self.skin_reader.read(image_rgb, lm)
+        except Exception as e:                          # one failed reading must not lose the scan
+            warnings.warn(f"[skin_reader] failed on this photo: {e}")
+            return {}
 
     # -- face detection -----------------------------------------------------
     @staticmethod
@@ -844,7 +871,12 @@ class SkinAnalyzer:
         if config.SKIN_TYPE_ENABLED and "skin_type" in self.models:   # off: see config.py
             out["skin_type"] = self._classify("skin_type", crop("skin_type"), self.SKIN_TYPES)
             lap("skin_type")
-        if "acne_severity" in self.models:
+        reading = self._read_skin(image_rgb, face_lm)
+        if self.skin_reader is not None:
+            lap("skin_reader")
+        if "acne" in reading:
+            out["acne"] = skin_reader.as_acne(reading["acne"])
+        elif "acne_severity" in self.models:
             r = self._classify("acne_severity", crop("acne_severity"), self.ACNE_GRADES)
             r["grade"] = r.pop("class_index")
             out["acne"] = r
@@ -868,7 +900,8 @@ class SkinAnalyzer:
             c = concerns.measure(image_rgb, face_lm, out["image_quality"], face_skin_mask=skin,
                                  overlays=overlays)
             out["skin_tone"] = c["skin_tone"]
-            out["beta"] = c["beta"]
+            out["beta"] = {k: (skin_reader.as_beta(k, reading[k], v) if k in reading else v)
+                           for k, v in c["beta"].items()}
             out["not_measured"] = c.get("not_measured", {})
             concern_layers = c.get("layers", [])
             lap("concerns")

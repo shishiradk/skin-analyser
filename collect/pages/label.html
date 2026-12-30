@@ -8,7 +8,7 @@ img{width:100%;border-radius:10px;background:#111}.row{display:flex;gap:16px;fle
 input{font:inherit;padding:8px;border-radius:8px;border:1px solid #c5ccd8}.muted{color:#5b6475}
 </style></head><body>
 <h1>Face grading</h1>
-<p class="muted">Grade what you SEE, using the reference photos from your training round for each skin-tone group. Grade each attribute on its own: a dark band with no bulge is dark circles 2+, puffiness 0. Judge redness against this person's own skin, not against lighter skin. Do not discuss photos with the other raters until everyone has finished.</p>
+<p class="muted">Grade what you SEE, using the reference photos from your training round for each skin-tone group. Grade each attribute on its own: a dark band with no bulge is dark circles 2+, puffiness 0. Judge redness against this person's own skin, not against lighter skin. For acne count pimples, blackheads and whiteheads you can see now; flat marks left by old pimples are dark spots. Do not discuss photos with the other raters until everyone has finished.</p>
 <p><input id="tok" type="password" placeholder="Admin token"> <input id="rater" placeholder="Your rater code, e.g. R1"> <button id="start">Start</button></p>
 <p id="prog" class="muted"></p>
 <div id="work" hidden>
@@ -18,7 +18,8 @@ input{font:inherit;padding:8px;border-radius:8px;border:1px solid #c5ccd8}.muted
   <img id="face" alt="The face from forehead to chin" style="margin-top:14px">
   <div class="row"><div class="col"><b>Dark spots</b><div id="g_dark_spots"></div></div>
   <div class="col"><b>Redness</b><div id="g_redness"></div></div>
-  <div class="col"><b>Pores</b><div id="g_pores"></div></div></div>
+  <div class="col"><b>Pores</b><div id="g_pores"></div></div>
+  <div class="col"><b>Acne</b><div id="g_acne"></div></div></div>
   <p><button id="save">Save and next</button> <button id="skip" style="background:#6b7280">Cannot grade this photo</button></p>
 </div>
 <script>

@@ -2,7 +2,7 @@
 
 **Who is collecting:** [ORGANISATION NAME], [COUNTRY], [CONTACT EMAIL]. Data protection contact: [NAME / EMAIL]. Replace everything in square brackets before anyone sees this page.
 
-**What it is for.** We are building a skin-analysis app for people everywhere. It cannot yet measure dark circles, puffiness under the eyes, dark spots, redness or pores reliably, and most existing photo collections under-represent many skin tones. With your permission we will use your photos to train and test models that measure these, and to check they work equally well for every skin tone.
+**What it is for.** We are building a skin-analysis app for people everywhere. It cannot yet measure acne, dark circles, puffiness under the eyes, dark spots, redness or pores reliably, and most existing photo collections under-represent many skin tones. With your permission we will use your photos to train and test models that measure these, and to check they work equally well for every skin tone.
 
 **What we ask.** Three selfies taken now, in daylight, without makeup. About 5 minutes. Some optional questions: age band, sex, region, skin tone, how your skin reacts to the sun. You can skip any of them.
 

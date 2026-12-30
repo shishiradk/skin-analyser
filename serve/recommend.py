@@ -36,8 +36,9 @@ from serve import skin_quiz
 RULES_VERSION = "1.1"
 
 # Thresholds on the v2 0-100 scores. Chosen, not fitted - stated so they can be argued with.
-ACNE_SCORE_ACTIVE = 25.0        # below this the scan calls the skin "clear" (see schema._band)
-ACNE_SCORE_SEVERE = 60.0        # expected grade past "severe"; OTC escalation stops here
+ACNE_SCORE_ACTIVE = 25.0        # below this the scan says "clear to mild" (see schema.normalise)
+ACNE_SCORE_SEVERE = 60.0        # the acne model: close to "severe"; the skin reader: "clearly visible, about
+                                # 7-15 or clusters". From here on a doctor, not stronger products
 WRINKLE_SCORE_ACTIVE = 50.0     # above the FFHQ-Wrinkle median coverage
 
 # Ingredient library. `evidence` is the general standing of the ingredient for the concern in
@@ -81,6 +82,11 @@ INGREDIENTS: Dict[str, Dict[str, Any]] = {
 DISCLAIMER = ("General skincare information from a research demo, not medical advice. Patch-test "
               "anything new on a small area for a few days. See a doctor or dermatologist for "
               "painful, spreading or persistent skin problems.")
+
+
+def _whole(score: float) -> int:
+    """A half goes up, as on the page, so one score never shows as two numbers (72.5 -> 73)."""
+    return int(float(score) + 0.5)
 
 
 def _metric(result: Dict[str, Any], mid: str) -> Optional[Dict[str, Any]]:
@@ -214,9 +220,9 @@ def recommend(result: Dict[str, Any], answers: Optional[Dict[str, str]] = None) 
     if acne is not None:
         score = acne
         cat = ac.get("category") or ac.get("display")
-        why = f"breakout score {round(score)}/100" + (f" ({cat})" if cat else "")
+        why = f"breakout score {_whole(score)}/100" + (f" ({cat})" if cat else "")
         if score >= ACNE_SCORE_SEVERE:
-            refer = ("The breakout score is in the severe range. Over-the-counter products are "
+            refer = ("The breakout score is 60 or more out of 100. Over-the-counter products are "
                      "unlikely to be enough and can scar if overused - a dermatologist can "
                      "prescribe treatment that works faster.")
             add("benzoyl_peroxide", why + "; only as a gentle wash until you see a doctor", "acne")
@@ -231,7 +237,7 @@ def recommend(result: Dict[str, Any], answers: Optional[Dict[str, str]] = None) 
     # -- wrinkles
     if lines is not None:
         if lines >= WRINKLE_SCORE_ACTIVE:
-            why = (f"line score {round(lines)}/100 - above the median of the training set "
+            why = (f"line score {_whole(lines)}/100 - above the median of the training set "
                    "(a dataset comparison, not a clinical grade)")
             if "adapalene" in picks:
                 picks["adapalene"]["because"] += "; also covers " + why

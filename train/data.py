@@ -28,9 +28,10 @@ sys.path.insert(0, str(ROOT))
 from serve import concerns as C  # noqa: E402
 
 EYE_ATTRS = ("dark_circles", "puffiness")
-FACE_ATTRS = ("dark_spots", "redness", "pores")
+FACE_ATTRS = ("dark_spots", "redness", "pores", "acne")
 KILLA92_COLUMNS = {"dark_circles": r"dark[\s_]*circle", "puffiness": r"puff",
-                   "redness": r"redness", "dark_spots": r"dark[\s_]*spot|pigmentation", "pores": r"pore"}
+                   "redness": r"redness", "dark_spots": r"dark[\s_]*spot|pigmentation", "pores": r"pore",
+                   "acne": r"acne[\s_]*severity"}
 MONK_GROUPS = {"1-3": (1, 3), "4-5": (4, 5), "6-7": (6, 7), "8-10": (8, 10)}
 
 

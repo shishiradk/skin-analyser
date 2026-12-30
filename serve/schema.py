@@ -45,8 +45,10 @@ MODEL_CARD: Dict[str, Dict[str, str]] = {
         "label_provenance": "REAL human labels (ACNE04, 1,457 images)",
         "limits": "Small dataset, at its ceiling; 'severe' recall is the weak class (0.65). The "
                   "training scale has NO 'clear' grade - every ACNE04 face has some acne - so "
-                  "grade 0 'mild' is the floor and is what clear skin receives. Display "
-                  "`category` (which includes 'clear'), not `grade_label`.",
+                  "grade 0 'mild' is the floor and is what clear skin receives. On 145 "
+                  "photos from another source it caught strong acne but missed most mild "
+                  "acne (docs/01-acne-severity.md), so its lowest band reads 'clear to "
+                  "mild'. Show `display`, not `grade_label`.",
     },
     "skin_type": {
         "name": "Skin type",
@@ -186,6 +188,63 @@ RULE_CARD: Dict[str, Dict[str, str]] = {
 }
 
 
+# The skin reader (serve/skin_reader.py) stands in for the acne model and for three of the colour rules
+# (not for dark spots) when SKIN_READER=1. Its cards then replace theirs. "Agreement" below is Spearman's
+# rank correlation: 1 = puts people in the same order as the grader, 0 = no better than chance.
+READER_BASIS = ("grade from 0 to 5 given by a model taught by AI graders, drawn as 0-100; "
+                "not a clinical grade")
+READER_BUILD = ("NVIDIA C-RADIOv3-B vision encoder with its last blocks and a small attention head taught "
+                "here, 448 px levelled face crop")
+_READER_LABELS = ("AI graders (no person graded the teaching photos). Tested on 196 photos graded 0-5 by "
+                  "one unnamed person")
+READER_CARD: Dict[str, Dict[str, str]] = {
+    "acne": {
+        "name": "Breakouts",
+        "architecture": READER_BUILD,
+        "validation": "Agreement 0.67 (95% range 0.58-0.76) with one person's grades of 196 photos it "
+                      "never saw; the acne model it stands in for has 0.15 on the same photos. It calls "
+                      "3 of 101 people without breakouts mild or more (that model 7) and finds 32 of 57 "
+                      "people with grade 2 or more (that model 16). On 56 ACNE04 faces graded by "
+                      "dermatologists and kept out of its teaching: 0.82. On 141 other people graded by "
+                      "two AI graders, not by a person: 0.69.",
+        "label_provenance": _READER_LABELS,
+        "limits": "One or two small pimples are often missed. Not yet tested on photos taken with "
+                  "this app. Few people with dark skin were in the test.",
+    },
+    "redness": {
+        "name": "Redness (beta)",
+        "architecture": READER_BUILD,
+        "validation": "Agreement 0.76 (95% range 0.69-0.81) with one person's grades of 196 photos it "
+                      "never saw; the colour rule has 0.26. On 141 other people graded by two AI graders, "
+                      "not by a person: 0.91.",
+        "label_provenance": _READER_LABELS,
+        "limits": "Blusher and warm light look like redness. Not yet tested on photos taken with this app.",
+    },
+    "under_eye_darkness": {
+        "name": "Under-eye darkness (beta)",
+        "architecture": READER_BUILD,
+        "validation": "Agreement 0.53 (95% range 0.43-0.62) with one person's grades of 196 photos it "
+                      "never saw. On the 85 where the colour rule gives a value: 0.52 against 0.33, a gain "
+                      "that is not proven by those photos alone. On 141 other people graded by two AI "
+                      "graders, not by a person: 0.89, the rule 0.27. The person graded about 0.7 of a "
+                      "step higher than this model on average.",
+        "label_provenance": _READER_LABELS,
+        "limits": "Shadow and pigment look the same to it, and concealer hides both. It does not measure "
+                  "puffiness. Not yet tested on photos taken with this app.",
+    },
+    "pores": {
+        "name": "Pores (beta)",
+        "architecture": READER_BUILD,
+        "validation": "Agreement 0.65 (95% range 0.54-0.74) with one person's grades of 196 photos it "
+                      "never saw; the pore count gave no value on them. On 141 other people graded by two AI "
+                      "graders, not by a person: 0.86. The person graded about 0.8 of a step higher than "
+                      "this model on average.",
+        "label_provenance": _READER_LABELS,
+        "limits": "Small or soft photos, make-up and beauty filters hide pores. Not yet tested on photos "
+                  "taken with this app.",
+    },
+}
+
 # Per-decade MAE measured on the held-out split by notebooks/08-age-fairness-audit.ipynb.
 # Reporting the global 4.23y for every face overstates precision for a 25-year-old and
 # understates it badly for a 70-year-old, so uncertainty is conditioned on the prediction.
@@ -224,6 +283,9 @@ def _age_uncertainty(predicted_years: float,
                if d in AGE_DECADE_UNDERPOWERED else "")
         ),
     }
+
+
+ACNE_READER = "acne-v1"      # the ACNE04 classifier; the skin reader sends its own name
 
 
 def _band(score: float, labels: List[str]) -> str:
@@ -280,7 +342,25 @@ def normalise(raw: Dict[str, Any], skin_answers: Optional[Dict[str, str]] = None
 
     # -- acne: severity ------------------------------------------------------
     a = raw.get("acne")
-    if isinstance(a, dict):
+    if isinstance(a, dict) and a.get("reader"):       # the skin reader gives the score itself
+        score = round(float(a.get("score") or 0.0), 1)
+        metrics.append(_metric(
+            "acne", "severity",
+            label_provenance=READER_CARD["acne"]["label_provenance"],
+            score=score,
+            reader=a["reader"],
+            grade=a.get("grade"),
+            grade_max=3,
+            grade_label=a.get("label"),
+            category=_band(score, ["clear", "mild", "moderate", "marked"]),
+            display=a.get("display"),
+            confidence=None,
+            low_confidence=False,
+            basis=READER_BASIS,
+            scale_note="Show `display`. Its lowest band is 'clear to mild': one or two small pimples "
+                       "are easy to miss in a photo, so a low score does not promise clear skin.",
+        ))
+    elif isinstance(a, dict):
         probs = a.get("probabilities") or {}
         order = ["mild", "moderate", "severe", "very_severe"]
         # expected grade over the ordinal scale -> a continuous score, rather than quantising
@@ -290,6 +370,9 @@ def normalise(raw: Dict[str, Any], skin_answers: Optional[Dict[str, str]] = None
         metrics.append(_metric(
             "acne", "severity",
             score=score,
+            # names the way this score was made; it changes only when the scoring changes. Scores
+            # with different readers must not be compared (serve/progress.py).
+            reader=ACNE_READER,
             grade=a.get("grade"),
             grade_max=len(order) - 1,
             grade_label=a.get("label"),
@@ -302,12 +385,13 @@ def normalise(raw: Dict[str, Any], skin_answers: Optional[Dict[str, str]] = None
             basis="expected ordinal grade over the 4-grade Hayashi-style scale, rescaled to 0-100",
             # The raw scale starts at "mild": ACNE04 contains only faces WITH acne, so the model
             # cannot say "clear" - a clear face gets grade 0 with a strong probability on "mild".
-            # `category` is derived from the expected-grade score and DOES have a "clear" band;
-            # it is the field to show a person. `grade_label` is the training-scale word.
-            display=_band(score, ["clear", "mild", "moderate", "marked"]),
+            # `category` is derived from the expected-grade score and is the code clients switch on.
+            # `display` is the field to show a person: the model misses most mild acne on ordinary
+            # photos, so a low score must not promise clear skin. `grade_label` is the training word.
+            display=_band(score, ["clear to mild", "mild", "moderate", "marked"]),
             scale_note="grade_label comes from a 4-grade scale whose lowest grade is 'mild' (the "
-                       "training set has no acne-free faces). Show `category`/`display`, which "
-                       "maps low expected grades to 'clear'; treat grade 0 as clear-to-mild.",
+                       "training set has no acne-free faces). Show `display`. Its lowest band is "
+                       "'clear to mild' because the model often misses mild acne.",
         ))
 
     # -- skin type: classification ------------------------------------------
@@ -410,7 +494,20 @@ def normalise(raw: Dict[str, Any], skin_answers: Optional[Dict[str, str]] = None
                   "pores": ("visible_per_cm2", "visible pits per cm2")}
     for mid, (key, unit) in beta_value.items():
         b = beta.get(mid)
-        if isinstance(b, dict) and b.get("status") == "ok":
+        if isinstance(b, dict) and b.get("status") == "ok" and b.get("reader"):
+            metrics.append(_metric(
+                mid, "beta",
+                label_provenance=READER_CARD[mid]["label_provenance"],
+                value=b.get("score"),
+                unit=b.get("unit"),
+                reader=b["reader"],
+                display=b.get("display"),
+                validated=False,
+                measures=b.get("measures"),
+                limits=b.get("limits"),
+                basis=READER_BASIS,
+            ))
+        elif isinstance(b, dict) and b.get("status") == "ok":
             metrics.append(_metric(
                 mid, "beta",
                 value=b.get(key),
@@ -427,7 +524,8 @@ def normalise(raw: Dict[str, Any], skin_answers: Optional[Dict[str, str]] = None
         "face_detected": raw.get("face_detected"),
         "image_quality": raw.get("image_quality"),
         "metrics": metrics,
-        "models": {k: card for k, card in {**MODEL_CARD, **RULE_CARD}.items()
+        "models": {k: card for k, card in {**MODEL_CARD, **RULE_CARD, **{
+                       m["id"]: READER_CARD[m["id"]] for m in metrics if m.get("basis") == READER_BASIS}}.items()
                    if any(m["id"] == k for m in metrics)},
         # beta checks that could not run on this photo, and why (e.g. "face too small")
         "abstained": {k: v.get("reason") for k, v in
@@ -458,6 +556,7 @@ def catalogue() -> Dict[str, Any]:
     """
     from serve import config
     withheld = [] if config.SKIN_TYPE_ENABLED else ["skin_type"]
+    reader = READER_CARD if config.SKIN_READER else {}      # what stands in for the older ways, if switched on
     return {
         "schema_version": SCHEMA_VERSION,
         "metrics": [
@@ -468,14 +567,14 @@ def catalogue() -> Dict[str, Any]:
                          else "scalar" if mid == "age"
                          else "region" if mid == "t_zone"
                          else "severity"),
-                **card,
+                **reader.get(mid, card),
             }
             for mid, card in MODEL_CARD.items() if mid not in withheld
         ],
         # trained and loaded, but left out of every scan because they failed a test on unseen people
         "withheld": [{"id": mid, **MODEL_CARD[mid]} for mid in withheld],
         "rule_based": [
-            {"id": mid, "type": "scalar" if mid == "skin_tone" else "beta", **card}
+            {"id": mid, "type": "scalar" if mid == "skin_tone" else "beta", **reader.get(mid, card)}
             for mid, card in RULE_CARD.items()
         ],
         "not_measured": ["puffiness / eye bags", "hydration / moisture", "radiance", "sagging",

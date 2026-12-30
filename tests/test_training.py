@@ -91,6 +91,13 @@ def test_killa92_names_without_extension_match_and_copies_share_a_person(tmp_pat
     assert [r.person for r in recs] == ["oily_1ad8", "oily_1ad8", "dry_77"]
 
 
+def test_killa92_acne_grade_is_not_taken_from_the_acne_marks_column(tmp_path):
+    (tmp_path / "a.jpg").write_bytes(b"x")
+    sheet = tmp_path / "labels.csv"
+    sheet.write_text("Image_ID,post acne marks(0-5),Acne_Severity (0-5)\na,1,4\n", encoding="utf-8")
+    assert [r.grade for r in D.load_killa92(sheet, tmp_path, "acne")] == [4]
+
+
 def test_eye_strip_is_wider_than_tall(dataset):
     img = cv2.cvtColor(cv2.imread(str(dataset / "images" / "p000_1.jpg")), cv2.COLOR_BGR2RGB)
     s = D.crop_for("dark_circles", img, C.TEMPLATE, 448)

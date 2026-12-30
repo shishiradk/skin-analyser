@@ -9,8 +9,8 @@ how-to for the collection kit in `collect/`.
   pani euta region ho, ekmatra haina.
 - `collect/` app aafno server ma chalaune (public Space ma haina). Manchhe le consent dinchha,
   3 selfie pathaunchha, delete garne code paunchha. Naam, phone, email lindaina.
-- Har photo lai 3 jana grader (pharak region ka) le 5 kura ma 0-4 grade dinchhan: dark circle,
-  puffiness, dark spot, redness, pores. Skin specialist le reference photo banaunchhan ra
+- Har photo lai 3 jana grader (pharak region ka) le 6 kura ma 0-4 grade dinchhan: dark circle,
+  puffiness, dark spot, redness, pores, acne. Skin specialist le reference photo banaunchhan ra
   bimati bhaeko photo milaunchhan.
 - Train garnu aghi `eval/rater_agreement.py`: alpha 0.667 bhanda kam, wa kunai skin-tone group
   ma kam, bhaye train nagarne.
@@ -101,11 +101,12 @@ compare.
 
 - **Reference photos first.** A dermatologist (ideally one experienced with skin of colour)
   picks, from consented photos, one example of every grade (0-4) of every attribute in every
-  Monk group: 5 x 5 x 4 = 100 reference photos. Graders keep them open while grading. A grade
+  Monk group: 6 x 5 x 4 = 120 reference photos. Graders keep them open while grading. A grade
   must mean the same on Monk 2 and Monk 9 skin.
 - **Three trained graders per photo**, from at least two different regions, each alone at
-  `/label`. Each grades five attributes 0-4: dark circles and puffiness on the eye strip;
-  dark spots, redness and pores on the face view.
+  `/label`. Each grades six attributes 0-4: dark circles and puffiness on the eye strip;
+  dark spots, redness, pores and acne on the face view. The acne words follow the five steps of
+  the Investigator's Global Assessment (clear, almost clear, mild, moderate, severe).
 - **The dermatologist adjudicates** photos where graders differ by 2 or more.
 - **Practice round:** 50 photos across all tone groups, compare, discuss, delete the practice
   grades, then grade properly. Repeat 5% of photos a week later to measure each grader's

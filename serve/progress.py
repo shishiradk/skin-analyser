@@ -36,10 +36,13 @@ _METRIC_FIELD = {"acne": "score", "wrinkle": "score", "age": "value"}
 _METRIC_NAME = {"acne": "Breakouts", "wrinkle": "Lines", "age": "Perceived age"}
 # Perceived age is reported as higher / lower, never better / worse: that is not ours to judge.
 _LOWER_IS_BETTER = {"acne": True, "wrinkle": True, "age": None}
+# Scans saved before scores carried a `reader` were all made by these.
+_FIRST_READER = {"acne": "acne-v1"}
 
 
 def _noise_bands():
-    """Measured bands win over the placeholders when eval/repeatability.py has written them."""
+    """Measured bands win over the placeholders when eval/repeatability.py has written them.
+    Returns the bands, which reader each one was measured with, and where they come from."""
     path = os.environ.get("REPEATABILITY_PATH", str(Path(__file__).resolve().parent / "repeatability.json"))
     try:
         with open(path, encoding="utf-8") as f:
@@ -48,10 +51,18 @@ def _noise_bands():
                  if isinstance(v, dict) and isinstance(v.get("noise_band"), (int, float))}
         if bands:
             merged = {**NOISE_BANDS, **bands}
-            return merged, f"measured by eval/repeatability.py ({data.get('n_subjects', '?')} people)"
+            source = f"measured by eval/repeatability.py ({data.get('n_subjects', '?')} people)"
+            return merged, dict(data.get("readers") or {}), source
     except Exception:
         pass
-    return dict(NOISE_BANDS), NOISE_SOURCE
+    return dict(NOISE_BANDS), {}, NOISE_SOURCE
+
+
+def _band(mid: str, reader: Optional[str], bands: Dict[str, float], measured_with: Dict[str, Any]) -> Optional[float]:
+    """The band for the scores being compared. One that was measured with another reader does not count."""
+    if reader != measured_with.get(mid, _FIRST_READER.get(mid)):
+        return NOISE_BANDS.get(mid)
+    return bands.get(mid)
 
 
 def clean_tags(raw: Optional[str]) -> List[str]:
@@ -68,11 +79,32 @@ def _value(scan: Dict[str, Any], mid: str) -> Optional[float]:
     return float(v) if isinstance(v, (int, float)) else None
 
 
+def _reader(scan: Dict[str, Any], mid: str) -> Optional[str]:
+    return ((scan.get("metrics") or {}).get(mid) or {}).get("reader") or _FIRST_READER.get(mid)
+
+
+def _same_reader_only(good: List[Dict[str, Any]], readers: Dict[int, Dict[str, Optional[str]]]) -> Dict[str, int]:
+    """A new model scores the same skin differently, and that must not read as better or worse skin.
+    Keep only the scores made the way the latest one was; blank the others. Returns how many went."""
+    left_out: Dict[str, int] = {}
+    for mid in _METRIC_FIELD:
+        have = [t for t in good if t["values"][mid] is not None]
+        if not have:
+            continue
+        now = readers[id(have[-1])][mid]
+        for t in have:
+            if readers[id(t)][mid] != now:
+                t["values"][mid] = None
+                left_out[mid] = left_out.get(mid, 0) + 1
+    return left_out
+
+
 def summarise(history: List[Dict[str, Any]]) -> Dict[str, Any]:
     """`history` is store.subject_history output (newest first). Returns series oldest-first."""
-    bands, noise_src = _noise_bands()
+    bands, measured_with, noise_src = _noise_bands()
     scans = sorted(history, key=lambda s: s.get("created_at") or 0)
     timeline = []
+    readers: Dict[int, Dict[str, Optional[str]]] = {}
     for s in scans:
         usable = bool(s.get("face_detected")) and s.get("quality_usable") is not False
         timeline.append({
@@ -82,18 +114,25 @@ def summarise(history: List[Dict[str, Any]]) -> Dict[str, Any]:
             "values": {mid: _value(s, mid) for mid in _METRIC_FIELD},
             "skin_type": ((s.get("metrics") or {}).get("skin_type") or {}).get("label"),
         })
+        readers[id(timeline[-1])] = {mid: _reader(s, mid) for mid in _METRIC_FIELD}
     good = [t for t in timeline if t["usable"]]
+    left_out = _same_reader_only(good, readers)
 
     metrics: Dict[str, Any] = {}
     for mid in _METRIC_FIELD:
         pts = [(t["created_at"], t["values"][mid]) for t in good if t["values"][mid] is not None]
+        scored = [t for t in good if t["values"][mid] is not None]
+        band = _band(mid, readers[id(scored[-1])][mid] if scored else None, bands, measured_with)
         entry: Dict[str, Any] = {"name": _METRIC_NAME[mid], "points": len(pts),
-                                 "noise_band": bands.get(mid), "lower_is_better": _LOWER_IS_BETTER[mid]}
+                                 "noise_band": band, "lower_is_better": _LOWER_IS_BETTER[mid]}
+        if left_out.get(mid):
+            entry["older_scans_not_compared"] = left_out[mid]
+            entry["not_compared_because"] = "these scans were scored in an older way, so the trend starts again"
         if len(pts) >= 2:
             first, prev, last = pts[0][1], pts[-2][1], pts[-1][1]
             entry.update(first=first, previous=prev, latest=last,
-                         change_since_first=_delta(last - first, bands.get(mid), mid),
-                         change_since_previous=_delta(last - prev, bands.get(mid), mid))
+                         change_since_first=_delta(last - first, band, mid),
+                         change_since_previous=_delta(last - prev, band, mid))
         elif pts:
             entry.update(latest=pts[-1][1])
         # diary: mean score on tagged vs untagged usable scans, counts only
