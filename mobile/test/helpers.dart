@@ -13,5 +13,8 @@ ScanResult readyResult() {
   return poll.result!;
 }
 
+/// The same photo read by a server whose skin reader grades breakouts, dark circles, redness and pores.
+ScanResult gradedResult() => ScanPoll.fromJson(fixture('scan_reader')).result!;
+
 ScanResult readyResultFrom(Map<String, dynamic> result) =>
     ScanResult.fromJson(result, scanId: '7b57dd6efe014484a1831faceac2e942');

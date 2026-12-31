@@ -21,13 +21,17 @@ class ProgressScreen extends StatefulWidget {
 
 const progressMetrics = [('acne', 'Acne'), ('t_zone', 'Oily areas'), ('wrinkle', 'Wrinkles'), ('age', 'Age')];
 
+/// Only some servers grade dark circles, so this choice shows once a scan has a score for them.
+const darkCircles = ('under_eye_darkness', 'Dark circles');
+
 /// Headline for a trend, in words: verdict first, never a raw delta alone.
 String trendHeadline(MetricTrend t) {
   final good = t.usable;
   if (good.isEmpty) return 'No usable scans yet';
   if (good.length == 1 && t.notCompared > 0) return 'A new trend starts here. Scan again next week to see a change.';
   if (good.length == 1) return 'One scan so far. Scan again next week to see a change.';
-  final c = t.sinceFirst!;
+  final c = t.sinceFirst;
+  if (c == null) return 'This score cannot show a change yet.';      // a reader this app has no change limit for
   final since = DateFormat('d MMM').format(good.first.at);
   return switch (c.verdict) {
     Verdict.withinNoise => 'About the same since $since',
@@ -50,7 +54,9 @@ class _ProgressScreenState extends State<ProgressScreen> {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    final t = trend(s.history, _metric);
+    final choices = [...progressMetrics, if (s.history.any((h) => h.values.containsKey(darkCircles.$1))) darkCircles];
+    final (metric, name) = choices.firstWhere((c) => c.$1 == _metric, orElse: () => choices.first);
+    final t = trend(s.history, metric);
     final tags = tagCounts(s.history);
     final excluded = t.points.where((p) => !p.usable).length;
 
@@ -61,8 +67,8 @@ class _ProgressScreenState extends State<ProgressScreen> {
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(children: [
-            for (final (id, label) in progressMetrics) ...[
-              ChoicePill(label: label, selected: _metric == id, onTap: () => setState(() => _metric = id)),
+            for (final (id, label) in choices) ...[
+              ChoicePill(label: label, selected: metric == id, onTap: () => setState(() => _metric = id)),
               const SizedBox(width: 8),
             ],
           ]),
@@ -108,13 +114,14 @@ class _ProgressScreenState extends State<ProgressScreen> {
                 )
               else
                 Semantics(
-                  label: '${progressMetrics.firstWhere((m) => m.$1 == _metric).$2} over ${t.points.length} scans. ${trendHeadline(t)}',
+                  label: '$name over ${t.points.length} scans. ${trendHeadline(t)}',
                   child: SizedBox(height: 170, child: CustomPaint(size: Size.infinite, painter: TrendPainter(t))),
                 ),
               const SizedBox(height: 6),
               Wrap(spacing: 14, runSpacing: 6, children: [
-                _legend(Container(width: 14, height: 10, decoration: BoxDecoration(color: SkinColors.primarySoft, borderRadius: BorderRadius.circular(2))),
-                    'Too small to count${t.noiseBand == null ? '' : ' (±${t.noiseBand!.toStringAsFixed(0)})'}'),
+                if (t.noiseBand case final band?)
+                  _legend(Container(width: 14, height: 10, decoration: BoxDecoration(color: SkinColors.primarySoft, borderRadius: BorderRadius.circular(2))),
+                      'Too small to count (±${band.toStringAsFixed(0)})'),
                 if (excluded > 0)
                   _legend(
                     Container(

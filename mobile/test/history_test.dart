@@ -9,6 +9,7 @@ import 'helpers.dart';
 /// serve/progress.summarise, so the phone's port can be checked against the server.
 List<LocalScan> serverSeries() {
   const acne = [62.0, 60.0, 57.0, 70.0, 50.0, 45.0, 42.0, 40.0, 40.0];
+  const eyes = [55.0, 53.0, 57.0, 71.0, 44.0, 42.0, 40.0, 41.0, 38.0];
   final t0 = DateTime.fromMillisecondsSinceEpoch(1792900000000);
   return [
     for (var i = 0; i < acne.length; i++)
@@ -16,7 +17,8 @@ List<LocalScan> serverSeries() {
         scanId: 's$i',
         at: t0.add(Duration(days: 7 * i)),
         usable: i != 3,
-        values: {'acne': acne[i], 'wrinkle': 30.0 + i % 2, 'age': 27},
+        values: {'acne': acne[i], 'wrinkle': 30.0 + i % 2, 'age': 27, 'under_eye_darkness': eyes[i]},
+        readers: const {'under_eye_darkness': 'under-eye-v2'},
         tags: [if (i == 1 || i == 2 || i == 6) 'poor_sleep', if (i >= 2) 'new_product'],
       ),
   ];
@@ -25,7 +27,7 @@ List<LocalScan> serverSeries() {
 void main() {
   test('trend matches serve/progress.summarise on the same scans', () {
     final server = fixture('progress')['metrics'] as Map;
-    for (final id in ['acne', 'wrinkle', 'age']) {
+    for (final id in ['acne', 'wrinkle', 'age', 'under_eye_darkness']) {
       final s = (server[id] as Map).cast<String, dynamic>();
       final t = trend(serverSeries(), id);
       expect(t.usable.length, s['points'], reason: id);
@@ -75,6 +77,27 @@ void main() {
     final saved = LocalScan.fromResult(ScanResult.fromJson((raw['result'] as Map).cast()), at: DateTime(2026, 12, 20));
     expect(LocalScan.fromJson(saved.toJson()).readerOf('acne'), 'acne-v2');
     expect(LocalScan.fromJson({...saved.toJson()}..remove('readers')).readerOf('acne'), 'acne-v1');
+  });
+
+  test('graded early checks are kept with the scan, colour measurements are not', () {
+    final saved = LocalScan.fromJson(LocalScan.fromResult(gradedResult(), at: DateTime(2026, 12, 20)).toJson());
+    expect(saved.values.keys, containsAll(['acne', 'under_eye_darkness', 'redness', 'pores']));
+    expect(saved.values.containsKey('dark_spots'), isFalse);
+    expect(saved.readerOf('under_eye_darkness'), 'under-eye-v2');
+    expect(LocalScan.fromResult(readyResult(), at: DateTime(2026, 12, 20)).values.containsKey('under_eye_darkness'), isFalse);
+  });
+
+  test('a score that moves too much between photos is never compared', () {
+    LocalScan scan(int day, double v) => LocalScan(
+          scanId: '$day', at: DateTime(2026, 12, day), usable: true,
+          values: {'redness': v, 'under_eye_darkness': v}, readers: const {'redness': 'redness-v2', 'under_eye_darkness': 'under-eye-v2'});
+    final h = [scan(1, 20), scan(8, 60)];
+    expect(trend(h, 'redness').sincePrevious, isNull);
+    expect(trendHeadline(trend(h, 'redness')), 'This score cannot show a change yet.');
+    // a reader that is newer than this app
+    final later = [for (final s in h) LocalScan(scanId: s.scanId, at: s.at, usable: true, values: s.values, readers: const {'under_eye_darkness': 'under-eye-v9'})];
+    expect(trendHeadline(trend(later, 'under_eye_darkness')), 'This score cannot show a change yet.');
+    expect(trend(h, 'under_eye_darkness').sincePrevious!.verdict, Verdict.worse);
   });
 
   test('age is higher or lower, never better', () {

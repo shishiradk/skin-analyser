@@ -54,12 +54,12 @@ class PolicyScreen extends StatelessWidget {
       [
         'Light, make-up and the camera all change a result. Compare scans taken in the same light.',
         'Small changes between scans are not counted. Where we draw that line is our own estimate for now.',
-        'Breakouts: the exact grade was right for about 85 of 100 test photos. About one in three severe cases was graded too low.',
+        'Breakouts: one or two small pimples are easy to miss, and some severe cases are graded too low. It is not a doctor\'s grade.',
         'Lines: your photo compared with a set of 1,000 others. It is not a medical grade.',
         'Perceived age: about 4 years off on average, and more after 40. In our tests it was least accurate on Black faces.',
         'T-zone: the area where skin tends to be oily. It does not measure oil.',
         'Skin tone: the colour in this photo, not a score.',
-        'Beta checks, such as dark circles: not yet compared with people\'s own ratings. Shadow can look like darkness. They never change your routine.',
+        'Beta checks, such as dark circles, redness and pores: tested on few photos so far, none of them from this app. Shadow can look like darkness. They never change your routine.',
       ]
     ),
     (

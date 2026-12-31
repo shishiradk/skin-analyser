@@ -94,25 +94,58 @@ collection kit grades dark circles, puffiness, dark spots, redness, pores and ac
 ## AI graders as teachers: the skin reader, 2026-12-30
 
 The encoder test above learned from the 200 killa92 photos that a person graded, and nobody has graded
-photos of our own yet. Question: can AI graders give the grades, so that a model can learn from many more
-photos?
+photos of our own yet. Two questions followed. Can AI graders give the grades, so that a model can learn from
+many more faces? And can those faces be made up, so that nobody's photo is used without asking?
 
-**Answer: yes for breakouts, redness, pores and dark circles; not proven for dark spots.** The result is
-one model for all of them, the skin reader (`serve/skin_reader.py`). It is switched off, and by our own rules
-its file is a prototype; the last part of this section says why and what would change that.
+**Answer: yes for breakouts, redness, pores and dark circles; not proven for dark spots.** The result is one model for all of them, the skin reader (`serve/skin_reader.py`). It is
+switched off; the last part of this section says why and what would change that.
 
 **How it was done**
-- AI graders (Claude, looking at numbered sheets without names) graded 2,129 faces from 0 to 5 with one
-  written scale: 1,498 killa92 photos without a human grade, 216 ACNE04 faces with strong acne, and 415
-  people from three Roboflow sets.
-- NVIDIA's encoder from the table above learned from these grades: its last eight blocks, and a small head
-  with one question per concern. One look at the face crop gives every grade.
-- The pass mark was written down before any result: rho at least 0.35 with the lower 95% limit above 0.15,
-  and better than what the app does today on the same photos, with the whole 95% range of the gain above 0.
-- Dark circles and dark spots have a rule value on few photos, so their gain is averaged over both exams.
-  That was decided after an earlier design had not passed for them on exam 1 alone, and before this model
-  was tested.
-- Designs were compared on teaching photos and on exam 2. The chosen file then took exam 1 once.
+- *Faces.* 3,732 pictures of people who do not exist, all from image models under the Apache 2.0 licence:
+  912 from [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo), 1,535 from
+  [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) and 1,285 from
+  [FLUX.1 schnell](https://huggingface.co/black-forest-labs/FLUX.1-schnell). The last ones came ready-made from
+  [SFHQ-T2I](https://github.com/SelfishGene/SFHQ-T2I-dataset) (MIT licence); we made the others.
+- *Like a camera.* Each picture first went through a random phone or web camera: size, sharpening or smoothing,
+  light, colour, grain, JPEG. The graders saw the result, as the model does.
+- *Grades.* AI graders (Claude, looking at numbered sheets without names) graded each face from 0 to 5 with one
+  written scale. They were not told what a picture had been asked to show. The last 673 faces were graded by another
+  AI, Google's Antigravity (Gemini). On 24-48 faces that Claude had graded too, the two agreed at 0.51-0.89; it gave
+  pores about one step more, so each of its grades was multiplied by one number per concern. 863 more faces were left out: the
+  person could be under 18, the picture looked drawn or broken, or the skin problem looked painted on.
+- *Teaching.* NVIDIA's encoder from the table above learned from these grades: its last eight blocks, and a small
+  head with one question per concern. One look at the face crop gives every grade.
+- *Choosing.* Settings were compared on 2,279 real photos that AI graders had graded with the same scale. None of
+  them taught this model.
+- *Pass mark,* written down before any result: rho at least 0.35 with the lower 95% limit above 0.15, and better
+  than what the app does today on the same photos, with the whole 95% range of the gain above 0. Dark circles and
+  dark spots have a rule value on few photos, so their gain is averaged over both exams.
+- The chosen file then took exam 1 once.
+
+**Variety counts more than numbers.** On the real photos used for choosing, the mean agreement for breakouts,
+redness, pores and dark circles was:
+
+| Taught with | Faces | Agreement |
+|---|---|---|
+| Z-Image-Turbo faces only | 912 | 0.63 |
+| and FLUX.1 schnell | 2,197 | 0.74 |
+| and 407 natural faces from FLUX.2 klein | 2,604 | 0.74 |
+| and 1,128 more from klein: varied descriptions, clear skin, freckles | 3,732 | **0.78** |
+| *for comparison:* Z-Image-Turbo and 1,450 ready-made FLUX.1 pro and dev faces | 2,362 | 0.76 |
+| *for comparison:* photos of real people (`skin_reader_v1.pt`) | 2,129 | 0.83 |
+
+The last step came from looking at the mistakes: most people wrongly told they had breakouts had freckles, and
+hardly any made-up face had freckles or clear skin until then.
+
+The FLUX.1 pro and dev faces are in SFHQ-T2I too, but we do not use them. Their maker's
+[terms](https://bfl.ai/legal/developer-terms-of-service) forbid customers to teach other AI models with such
+pictures, and the [dev licence](https://github.com/black-forest-labs/flux/blob/main/model_licenses/LICENSE-FLUX1-dev)
+leaves commercial use of data made by the model open to doubt.
+
+**An earlier reader learned from real photos.** The first version (`skin_reader_v1.pt`) learned the same way from
+2,129 photos of real people: killa92, ACNE04 and three Roboflow sets. Those people were not asked, so that file
+must not go to users. It stays on our computer for comparison, and it taught the new one nothing. The tables show
+what giving those photos up costs.
 
 The scale the graders used, with half steps allowed. The words a person sees come from it: every limit in
 `serve/skin_reader.py` lies between two half steps.
@@ -129,78 +162,85 @@ The scale the graders used, with half steps allowed. The words a person sees com
 **Exam 1: a person's grades.** 196 killa92 photos of 169 people, read by the server's own code. It found no
 face in 3 of them.
 
-| Concern | App today | Skin reader | Gain on the same photos | Passed |
-|---|---|---|---|---|
-| Breakouts | 0.15 | **0.67** (0.58-0.76) | 0.52 (0.36-0.68) | yes |
-| Redness | 0.26 (189 photos) | **0.76** (0.69-0.81) | 0.52 (0.36-0.67) | yes |
-| Pores | no value | **0.65** (0.54-0.74) | - | yes |
-| Dark circles | 0.33 (85 photos) | **0.53** (0.43-0.62) | 0.20 (-0.02-0.41) here, 0.42 (0.27-0.59) averaged over both exams | yes, with both exams |
-| Dark spots | 0.27 (41 photos) | 0.58 (0.46-0.68) | averaged 0.23 (0.03-0.43), but 0.12 (-0.10-0.33) with a stricter face finder | no, the rule stays |
+| Concern | App today | Skin reader | Gain on the same photos | Passed | Reader taught with real photos |
+|---|---|---|---|---|---|
+| Breakouts | 0.17 | **0.58** (0.46-0.68) | 0.41 (0.25-0.58) | yes | 0.67 |
+| Redness | 0.26 (189 photos) | **0.75** (0.67-0.81) | 0.50 (0.36-0.65) | yes | 0.76 |
+| Pores | no value | **0.58** (0.46-0.68) | - | yes | 0.65 |
+| Dark circles | 0.33 (85 photos) | **0.42** (0.31-0.53) | 0.10 (-0.14-0.33) here, 0.38 (0.21-0.54) averaged over both exams | yes, with both exams | 0.53 |
+| Dark spots | 0.27 (41 photos) | 0.62 (0.51-0.71) | averaged 0.26 (0.09-0.45), and 0.18 (-0.03-0.42) with a stricter face finder | no, the rule stays | 0.58 |
 
 What that means for people, at the limits the app uses:
 
 | Breakouts in exam 1 | Acne model today | Skin reader |
 |---|---|---|
-| Without breakouts, but told "mild" or more | 7 of 101 | 3 of 101 |
-| Grade 2 or more, and told "mild" or more | 16 of 57 | 32 of 57 |
-| Grade 4 or 5, and sent to a doctor | 2 of 10 | 8 of 10 |
+| Without breakouts, but told "mild" or more | 7 of 101 | 1 of 101 |
+| Grade 2 or more, and told "mild" or more | 16 of 57 | 22 of 57 |
+| Grade 4 or 5, and sent to a doctor | 2 of 10 | 7 of 10 |
+| Below grade 3, and sent to a doctor | 0 | 0 |
 
-Neither sent anybody below grade 3 to a doctor.
-
-**Exam 2: other people, other cameras.** 141 people from the Roboflow sets, none of them used for teaching.
-27 were photographed with a phone or tablet in a salon; the others are press, portrait and stock photos.
-No person has graded them, so the reference is the mean of two AI graders. This shows whether the reader
-sees in new faces what its teachers see, not whether the teachers are right.
+**Exam 2: other people, other cameras.** 141 people from the Roboflow sets. 27 were photographed with a phone or
+tablet in a salon; the others are press, portrait and stock photos. No person has graded them, so the reference
+is the mean of two AI graders. This shows whether the reader sees in new faces what its teachers see, not whether
+the teachers are right. These people were among the photos used for choosing, so the numbers are a little too good.
 
 | Concern | App today | Skin reader | Medium brown skin or darker (39 people) | The 27 phone photos | The two graders with each other |
 |---|---|---|---|---|---|
-| Breakouts | -0.17 | 0.69 | 0.63 | 0.68 (app today 0.17) | 0.72 |
-| Redness | 0.35 | 0.91 | 0.87 | 0.81 (0.43) | 0.85 |
-| Pores | no value | 0.86 | 0.85 | 0.55 | 0.78 |
-| Dark circles | 0.27 (63 people) | 0.89 | 0.82 | 0.73 (0.40 on 16) | 0.79 |
+| Breakouts | -0.17 | 0.62 | 0.48 | 0.63 (app today 0.17) | 0.72 |
+| Redness | 0.35 | 0.92 | 0.89 | 0.81 (0.43) | 0.85 |
+| Pores | no value | 0.82 | 0.83 | 0.51 | 0.78 |
+| Dark circles | 0.27 (63 people) | 0.86 | 0.82 | 0.80 (0.40 on 16) | 0.79 |
 
 121 of these people have no breakouts or next to none (grade 0.5 or less). The acne model we run today gives
 59 of them a score of 25 or more, where the routine starts to advise acne treatment; the skin reader does so
-for 1. The highest of those scores were on older faces with wrinkles, on freckles and on red skin.
+for 3.
 
-**Check 3: dermatologists' grades.** ACNE04 is graded by dermatologists. 56 of its faces, and faces that look
-like them, were kept out of teaching. On those 56 the reader agrees with the dermatologists' grade at **0.82**
-(0.68-0.90) and with their count of pimples at 0.78. The acne model we run today learned from this set, so it
-cannot be compared there. The reader is quicker to name a doctor than their word "severe" would be:
+**Check 3: dermatologists' grades.** ACNE04 is graded by dermatologists, and none of its photos taught this reader.
+On the 1,124 of them that also had no part in choosing the settings, the reader agrees with the dermatologists'
+grade at **0.75** (0.72-0.78). The acne model we run today learned from this set, so it cannot be compared
+there. Everybody in ACNE04 has breakouts, so "mild" there is not clear skin. The reader is
+quicker to name a doctor than their word "severe" would be:
 
 | Dermatologists' grade | Mild | Moderate | Severe | Very severe |
 |---|---|---|---|---|
-| Sent to a doctor by the skin reader | 1 of 5 | 9 of 12 | 25 of 25 | 14 of 14 |
+| Middle score of the reader | 47 | 71 | 85 | 91 |
+| Sent to a doctor by the skin reader | 65 of 456 | 436 of 557 | 44 of 44 | 66 of 67 |
 
 **How steady it is**
-- The same photo with strong JPEG, darker, brighter, warmer, cooler, at half size or mirrored: the middle
-  change is 0-3 points, and 9 of 10 stay within 9 (12 photos).
-- Two photos of one person (42 pairs, 19 people): 9 of 10 pairs are within 10 points for breakouts and 9
-  for dark circles, but only within 32 for redness and 31 for pores. So do not show trends for redness and
-  pores. The change limit of 8 points for breakouts stays (`serve/progress.py`).
+- The same photo with strong JPEG, darker, brighter, warmer, cooler, at half size or mirrored: the middle change is
+  0-6 points, and 9 of 10 stay within 10 (12 photos).
+- Two photos of one person (42 pairs, 19 people): 9 of 10 pairs are within 6 points for breakouts, 9 for
+  dark circles, 21 for redness and 20 for pores. So a change in breakouts or dark circles counts only from
+  10 points up, and the app shows no trend for redness and pores (`serve/progress.py`).
 
 **What is not proven**
-- Exam 1 was used in several rounds while the design was found, so its numbers are probably a little too
-  good. The 51 photos that joined it last, taken alone, say the same for breakouts: gain 0.12-0.59.
-- One person gave its grades. 13 photos are in it twice, and 5 of those got a 0 for acne one time and a 2 the
-  other.
-- That person graded pores and dark circles 0.7-0.8 of a step higher than the reader does on average. The
-  order of people agrees, the level does not, and the set does not say what its steps mean.
-- Only 11 of the 169 people have medium brown skin and none is darker. Exam 2 has 39, with AI grades only.
+- One person gave the grades of exam 1. 13 photos are in it twice, and 5 of those got a 0 for acne one time and a 2
+  the other.
+- The way of teaching was found with the first reader, and exam 1 was used in several rounds of that work. The new
+  reader keeps that way and took the exam once, so its numbers may still be a little too good.
+- That person graded pores and dark circles about one step higher than the reader does on average. For dark circles
+  the scores also lie close together: the middle score rises only from 21 to 31 between that person's grades 0 and 4.
+- It misses mild breakouts: 35 of 57 people with grade 2 or more were told "clear to mild". For breakouts and dark
+  circles it is behind the reader taught with real photos, and the difference is not chance (0.09 and 0.11).
+- Only 11 of the 169 people in exam 1 have medium brown skin and none is darker. Exam 2 has 39, with AI grades only.
 - No photo was taken with this app, and only 65 of the 196 would pass our own photo check.
+- Made-up faces are only as varied as the image models that made them. What those models learned from is not
+  published.
 
 **What stops it from going to users**
 - *The grades.* A model taught by AI grades is always `ship_ready: false`
-  ([TRAINING-RUNBOOK](TRAINING-RUNBOOK.md)).
-- *The photos.* killa92 does not say whether the people pictured agreed, and the Roboflow sets hold press and
-  stock photos, some with a watermark, whatever licence their uploader chose. By the two bars in
-  `train/external_sources.json` neither may teach a model that ships.
-- *What would change that:* our own photos, taken with consent, to teach it again and for a new exam. People
-  would have to grade only the exam, 100-150 photos ([DATA-COLLECTION](DATA-COLLECTION.md)). AI graders can
-  grade the teaching photos with the same scale; in the first round about 500 were enough to pass for
-  breakouts, redness and pores. If it passes that exam, the rule about AI grades is the owner's to change.
+  ([TRAINING-RUNBOOK](TRAINING-RUNBOOK.md)). That is our own rule, and the owner's to change.
+- *No test on our own photos yet.* 100-150 photos taken with the app, with consent, and graded by a person
+  ([DATA-COLLECTION](DATA-COLLECTION.md)) would show whether it works for the people who use it. They can also
+  improve it: AI graders can grade more such photos with the same scale.
+- *The terms for the grades.* Claude gave most of them, Gemini the last 673 (check Google's terms too). Anthropic
+  [allows](https://support.claude.com/en/articles/12326764-can-i-use-my-outputs-to-train-an-ai-model) teaching
+  models that do not compete with its own; one point of that page is not clearly limited to those. Ask Anthropic
+  before a commercial launch, or let people grade the faces.
+- *Not a problem any more:* photos of people who were not asked. No real person taught this reader. The real
+  photos above were only read, to test it.
 
-**Switching it on for a test.** Set `SKIN_READER=1` and keep `checkpoints/skin_reader_v1.pt` in place. It adds
+**Switching it on for a test.** Set `SKIN_READER=1` and keep `checkpoints/skin_reader_v2.pt` in place. It adds
 about 0.9 GB of memory and 1.2 s per photo on 3 CPU threads. Every result it makes carries a `reader` name
 ([API](API.md)), and the server never compares old and new scores. The redness, pores and under-eye layers of
 the face map still come from the colour rules, so a layer can show little where the word says "strong".
@@ -212,7 +252,8 @@ first, then turn the switch on.
 **Licence.** The weights file contains NVIDIA's encoder, changed by us: "Licensed by NVIDIA Corporation under
 the NVIDIA Open Model License"
 ([text](https://developer.download.nvidia.com/licenses/nvidia-open-model-license-agreement-june-2024.pdf)).
-Commercial use is allowed, and the notice has to stay with the file.
+Commercial use is allowed. Whoever gets the file must also get a copy of that licence and a text file named
+Notice with that line. A public server repository counts as giving it away, so put both beside the file there.
 
 ## Training real models
 

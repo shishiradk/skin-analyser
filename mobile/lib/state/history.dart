@@ -16,7 +16,7 @@ class LocalScan {
   final DateTime at;
   final bool usable;
 
-  /// acne / wrinkle (severity score 0-100), age (years), t_zone (% of face).
+  /// acne / wrinkle and graded early checks (score 0-100), age (years), t_zone (% of face).
   final Map<String, double> values;
 
   /// How each value was scored, when the server says so ("acne-v1").
@@ -32,6 +32,7 @@ class LocalScan {
         MetricType.severity => m.score,
         MetricType.region => m.tZonePercent,
         MetricType.scalar when m.unit == 'years' => m.value,
+        MetricType.beta when m.graded => m.value,
         _ => null,
       };
       if (v == null) continue;
@@ -41,7 +42,7 @@ class LocalScan {
     return LocalScan(
       scanId: r.scanId ?? 'local-${at.millisecondsSinceEpoch}',
       at: at,
-      usable: r.faceDetected && r.quality.usable,
+      usable: r.usable,
       values: values,
       readers: readers,
       tags: tags,
@@ -79,8 +80,12 @@ const firstReader = {'acne': 'acne-v1'};
 /// Same placeholders as serve/progress.py NOISE_BANDS until eval/repeatability.py is run.
 const defaultNoiseBands = {'acne': 8.0, 'wrinkle': 10.0, 't_zone': 5.0, 'age': 3.0};
 
+/// Same as serve/progress.py READER_BANDS: how far apart two photos of one person were scored, 9 times in 10.
+/// Redness and pores moved by about 30 points, too much to show a change, so they have no band and no trend.
+const readerNoiseBands = {'acne-v2': 10.0, 'under-eye-v2': 10.0};
+
 /// Age is higher / lower, never better / worse (serve/progress.py).
-const lowerIsBetter = <String, bool?>{'acne': true, 'wrinkle': true, 't_zone': null, 'age': null};
+const lowerIsBetter = <String, bool?>{'acne': true, 'wrinkle': true, 'under_eye_darkness': true, 't_zone': null, 'age': null};
 
 enum Verdict { better, worse, higher, lower, withinNoise }
 
@@ -130,9 +135,9 @@ MetricTrend trend(List<LocalScan> history, String metric, {Map<String, double> b
   final same = scans.where((s) => s.readerOf(metric) == latest?.readerOf(metric)).toList();
   final points = [for (final s in same) SeriesPoint(s.at, s.values[metric]!, s.usable)];
   final good = points.where((p) => p.usable).toList();
-  final band = bands[metric];
+  final band = readerNoiseBands[latest?.readerOf(metric)] ?? bands[metric];
   Change? first, prev;
-  if (good.length >= 2) {
+  if (good.length >= 2 && band != null) {
     first = judge(good.last.value - good.first.value, band, metric);
     prev = judge(good.last.value - good[good.length - 2].value, band, metric);
   }

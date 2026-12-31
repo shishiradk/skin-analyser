@@ -228,6 +228,15 @@ def test_repeatability_stats():
     assert stats({"a": [1]}) == {"people": 0}
 
 
+def test_repeatability_reads_dark_circles_only_when_a_model_graded_them():
+    from eval.repeatability import readings
+    acne = {"id": "acne", "type": "severity", "score": 12, "reader": "acne-v1"}
+    eyes = {"id": "under_eye_darkness", "type": "beta", "value": 3.1}                # a colour measurement, not a score
+    assert readings({"metrics": [acne, eyes]}) == {"acne": (12.0, "acne-v1")}
+    graded = {**eyes, "value": 40.0, "reader": "under-eye-v2"}
+    assert readings({"metrics": [graded]}) == {"under_eye_darkness": (40.0, "under-eye-v2")}
+
+
 # ---------------------------------------------------------------- API
 def test_precheck_endpoint_and_own_rate_limit(make_client):
     c = make_client({"RATE_LIMIT_PER_MINUTE": "1", "PRECHECK_RATE_PER_MINUTE": "3"})

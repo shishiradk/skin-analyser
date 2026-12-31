@@ -162,6 +162,17 @@ void main() {
     await setup(t);
     await shot(t, '11-beta', BetaScreen(result: state.lastResult!));
   });
+  testWidgets('17 graded checks', (t) async {
+    await setup(t);
+    final r = ScanPoll.fromJson(fx('scan_reader')).result!;
+    for (var i = 2; i > 0; i--) {
+      await state.recordResult(r, at: DateTime(2026, 12, 28).subtract(Duration(days: 7 * i)));
+    }
+    await shot(t, '17-results-graded', HomeShell(key: GlobalKey(), initialTab: HomeShell.scan));
+    await shot(t, '18-dark-circles', DetailScreen(result: r, metric: r.metric('under_eye_darkness')!));
+    await shot(t, '19-pores', DetailScreen(result: r, metric: r.metric('pores')!));
+    await shot(t, '20-skin-tone', DetailScreen(result: r, metric: r.metric('skin_tone')!));
+  });
   testWidgets('12 settings', (t) async {
     await setup(t, photos: ProgressPhotos.inFolder(Directory.systemTemp.createTempSync('shots')));
     await shot(t, '12-settings', const SettingsScreen());

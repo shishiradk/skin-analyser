@@ -39,8 +39,8 @@ class ResultsTab extends StatelessWidget {
   }
 }
 
-/// Design: AppResults. One row per metric with its band word, beta checks set apart,
-/// no composite score, disclaimer always visible.
+/// Design: AppResults. One row per metric with its band word, early checks marked "Beta" and those
+/// that only measure colour set apart, no composite score, disclaimer always visible.
 class ResultsScreen extends StatelessWidget {
   const ResultsScreen({super.key, required this.result, this.at, required this.onOpenTab});
   final ScanResult result;
@@ -60,7 +60,7 @@ class ResultsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
     final rows = mainRows(result, focus: s.focus);
-    final beta = betaRows(result);
+    final beta = betaRows(result, focus: s.focus);
     final q = result.quality;
     final date = at == null ? 'Scan' : 'Scan · ${DateFormat('d MMM').format(at!)}';
     final refer = result.recommendations.refer;
@@ -154,7 +154,9 @@ class ResultsScreen extends StatelessWidget {
 
 void openDetail(BuildContext context, ScanResult result, Metric metric) {
   Navigator.of(context).push(MaterialPageRoute<void>(
-    builder: (_) => metric.type == MetricType.beta ? BetaScreen(result: result) : DetailScreen(result: result, metric: metric),
+    builder: (_) => metric.type == MetricType.beta && !metric.graded
+        ? BetaScreen(result: result)
+        : DetailScreen(result: result, metric: metric),
   ));
 }
 

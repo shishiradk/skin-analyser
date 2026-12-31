@@ -10,18 +10,20 @@ The encoder below is a plain rewrite of the published forward pass, so no code i
 its output was compared with the original's (cosine 1.0000 on 10 pictures).
 
 WHAT IT WAS TAUGHT WITH, AND WHAT THAT MEANS
-The grades it learned from were given by AI graders, not by people. It was then tested on 196 photos
-graded by one person. None of those photos was used for teaching, and the people in them that we or an
-independent check could recognise were taken out. The numbers are in docs/NEW-CONCERNS.md. By the
-project's own rule a model taught by AI grades is never called ready to ship on its own
-(docs/TRAINING-RUNBOOK.md), so this is OFF unless SKIN_READER=1.
+Only pictures of people who do not exist, made by image models with an open licence. No photo of a real
+person taught it. The grades for those pictures were given by AI graders, not by people. It was then
+tested on real photos: 196 graded by one person, and others graded by AI. The numbers are in
+docs/NEW-CONCERNS.md. By the project's own rule a model taught by AI grades is never called ready to
+ship on its own (docs/TRAINING-RUNBOOK.md), so this is OFF unless SKIN_READER=1.
 
 A concern is used only if the weights file holds a scale for it, and it gets one only after it passed its
 test. The head answers dark spots too, but its gain over the colour rule was not proven, so dark spots have
 no scale and the rule keeps them.
 
-The weights file (checkpoints/skin_reader_v1.pt) is never committed. It contains NVIDIA's weights,
-changed by us: "Licensed by NVIDIA Corporation under the NVIDIA Open Model License".
+The weights file (checkpoints/skin_reader_v2.pt) is never committed. It contains NVIDIA's weights,
+changed by us: "Licensed by NVIDIA Corporation under the NVIDIA Open Model License". Whoever gets the
+file must get that line and a copy of the licence with it. skin_reader_v1.pt, taught with photos of real
+people who were not asked, must not be used for users.
 """
 from __future__ import annotations
 
@@ -36,7 +38,7 @@ import torch.nn.functional as F
 
 from serve import concerns
 
-FILE_NAME = "skin_reader_v1.pt"
+FILE_NAME = "skin_reader_v2.pt"
 SIDE = 448                                     # the crop is fed at 448 x 448, as in teaching
 SUMMARY_TOKENS = 3                             # of the 4 class tokens, the ones the model card calls the summary
 MEAN = (0.48145466, 0.4578275, 0.40821073)
@@ -121,8 +123,8 @@ def word(concern: str, score: float) -> str:
 # Named in every result. Change it whenever the same photo would get a different score, so that no
 # trend compares scores made in two ways (serve/progress.py; the phone app does the same).
 READERS = {"acne": "acne-v2", "redness": "redness-v2", "pores": "pores-v2", "under_eye_darkness": "under-eye-v2"}
-TESTED = ("Taught by AI graders, then checked against one person's grades of 196 photos from the internet. "
-          "Not yet checked on photos taken with this app.")
+TESTED = ("Taught by AI graders on computer-made faces, then checked against one person's grades of 196 photos "
+          "from the internet. Not yet checked on photos taken with this app.")
 ABOUT: Dict[str, Dict[str, str]] = {
     "redness": {
         "measures": "how much redder your cheeks, nose, chin and forehead look than the rest of your face",
@@ -221,8 +223,8 @@ class SkinReader:
         out: Dict[str, Dict[str, Any]] = {}
         for name, (given, meant) in self.maps.items():
             grade = float(np.interp(plain[name], given, meant))      # the head's own unit -> grade, cut at 0 and 5
-            score = float(np.interp(grade, *SCORE_STEPS[name]))
+            score = round(float(np.interp(grade, *SCORE_STEPS[name])), 1)     # the word belongs to the score people see
             if not np.isfinite(score):
                 continue
-            out[name] = {"grade": round(grade, 2), "score": round(score, 1), "display": word(name, score)}
+            out[name] = {"grade": round(grade, 2), "score": score, "display": word(name, score)}
         return out

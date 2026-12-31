@@ -362,14 +362,14 @@
         if (!p) { el.innerHTML = '<p class="tiny muted">History is unavailable on this server.</p>'; return; }
         var h = '<p class="tiny muted">' + p.usable_scans + ' usable scan' + (p.usable_scans === 1 ? '' : 's') +
           (p.excluded_scans ? ' &middot; ' + p.excluded_scans + ' left out because the photo failed the quality check' : '') + '</p>';
-        [["acne", "", 0, 100], ["wrinkle", "", 0, 100], ["age", " y", null, null]].forEach(function (m) {
+        [["acne", "", 0, 100], ["wrinkle", "", 0, 100], ["under_eye_darkness", "", 0, 100], ["age", " y", null, null]].forEach(function (m) {
           var e = p.metrics[m[0]]; if (!e || !e.points) return;
           var pts = p.timeline.filter(function (t) { return t.usable && t.values[m[0]] != null; })
             .map(function (t) { return [t.created_at, t.values[m[0]]]; });
           var vals = pts.map(function (q) { return q[1]; });
           var lo = m[2] != null ? m[2] : Math.min.apply(null, vals) - 5, hi = m[3] != null ? m[3] : Math.max.apply(null, vals) + 5;
           if (e.older_scans_not_compared) h += '<p class="tiny muted">' + esc(e.name) + ': ' + esc(e.older_scans_not_compared) +
-            ' older scan' + (e.older_scans_not_compared === 1 ? ' was' : 's were') + ' scored in an older way, so this trend starts again.</p>';
+            ' older scan' + (e.older_scans_not_compared === 1 ? ' was' : 's were') + ' scored in another way and not compared.</p>';
           h += '<div class="trend"><span class="nm">' + esc(e.name) + ' <span class="mono muted" style="font-weight:500">' +
             esc(e.latest) + m[1] + '</span></span>' + verdictText(e.change_since_previous, m[1]) + spark(pts, lo, hi) +
             (e.change_since_first ? '<span class="tiny muted" style="grid-column:1/-1">Since your first scan: ' +
@@ -377,7 +377,7 @@
               esc(e.change_since_first.verdict.replace("_", " ")) + ')</span>' : '') + '</div>';
         });
         var diary = [];
-        ["acne", "wrinkle"].forEach(function (k) {
+        ["acne", "wrinkle", "under_eye_darkness"].forEach(function (k) {
           var dd = p.metrics[k] && p.metrics[k].diary; if (!dd) return;
           Object.keys(dd).forEach(function (t) {
             var v = dd[t];

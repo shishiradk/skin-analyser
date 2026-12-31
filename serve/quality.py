@@ -92,9 +92,12 @@ FACE_PX_PASS = 224.0          # the classifier input size - below it we are upsa
 # sharpness: variance of Laplacian on the normalised grayscale face crop.
 LAPLACIAN_NORM_SIDE = 512     # crops are resampled to this long side, UP or DOWN, so the
                               # threshold means the same thing on any camera
-SHARP_FULL = 250.0
-SHARP_ZERO = 30.0
-SHARP_PASS = 80.0
+# Set on 73 sharp FFHQ photos (2026-12-31): median 120, 5th percentile 58, all above 40. The old
+# limit of 80 failed 22% of them. Blurring them moved the dark-spot count by 1 (median) at every
+# level below 80, so 40 costs that check nothing we could measure.
+SHARP_FULL = 120.0
+SHARP_ZERO = 15.0
+SHARP_PASS = 40.0
 
 # exposure: mean luminance of the face crop + clipped-pixel fraction.
 EXPOSURE_IDEAL = (95.0, 175.0)
@@ -350,7 +353,7 @@ def _check_sharpness(crop_gray: Optional[np.ndarray], on_face: bool,
     loses variance no matter how well focused it was. Measured on synthetic tack-sharp face
     texture through this exact code path: 512px native -> var 282, 400px -> 49, 320px -> 22,
     224px -> 5. FACE_PX_PASS is 224, so at the smallest face `face_size` accepts, sharpness
-    CANNOT reach SHARP_PASS (80) and does not even clear SHARP_ZERO (30) - it scores 0.
+    CANNOT reach SHARP_PASS (40) and does not even clear SHARP_ZERO (15) - it scores 0.
 
     The measurement is still the one we want (a 224px face really does carry less usable
     detail, and the wrinkle segmenter really does need 1-3px ridges). What was wrong was the

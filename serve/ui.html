@@ -179,7 +179,7 @@ header{display:flex;align-items:center;gap:11px;margin-bottom:6px}
   font-size:10px;font-weight:600;letter-spacing:.03em;font-family:var(--mono);
   background:var(--surface-3);color:var(--text-3)}
 .headline{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:3px}
-.headline .big{font-size:26px;font-weight:660;letter-spacing:-.025em;text-transform:capitalize}
+.headline .big{font-size:26px;font-weight:660;letter-spacing:-.025em}.headline .big::first-letter{text-transform:uppercase}
 .headline .unit{font-size:14px;color:var(--text-2);font-weight:550}
 .conf{display:flex;align-items:center;gap:9px;margin-top:11px}
 .conf .bar{flex:1}
@@ -959,6 +959,15 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
   }
 
   function cardAcne(m) {
+    if (m.reader) {                       // the skin reader (serve/skin_reader.py): a score, no class list
+      return '<div class="mcard">' + head("Breakouts", false) +
+        '<div class="headline"><span class="big">' + esc(m.display || "—") + '</span>' +
+        '<span class="unit mono">' + num(m.score, 0) + ' of 100</span></div>' +
+        '<p class="tiny muted">One or two small pimples are easy to miss in a photo.</p>' +
+        more('<p>A model grades the whole face from 0 to 5. AI graders taught it on computer-made faces, and it was checked against ' +
+        'one person&rsquo;s grades of 196 photos. It has not been checked on photos from this app yet, and it is ' +
+        'not a doctor&rsquo;s grade.</p>') + '</div>';
+    }
     var g = (m.grade === 0 || m.grade) ? m.grade : null;
     /* The training scale (ACNE04 / Hayashi) has NO "clear" grade - every training face had
        acne. So grade 0 "mild" is the floor, and it is what clear skin receives. Showing a
@@ -1063,6 +1072,7 @@ details{border-top:1px solid var(--border);padding:17px 0}summary{cursor:pointer
 
   var BETA_NAMES = { under_eye_darkness: "Under-eye darkness", dark_spots: "Spots", redness: "Redness", pores: "Pores" };
   function betaValue(k, b) {
+    if (b.reader) return num(b.score, 0) + " out of 100";
     if (k === "under_eye_darkness") return b.darker_by_L >= 0
       ? num(b.darker_by_L, 1) + " L* darker than the cheeks"
       : num(-b.darker_by_L, 1) + " L* lighter than the cheeks";

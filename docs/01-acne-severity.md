@@ -246,10 +246,10 @@ and they are the same photos the other concerns need ([NEW-CONCERNS](NEW-CONCERN
 collection kit in `collect/` grades acne too since 2026-12-30. The numbers are small and there was one
 grader, so read the counts as a direction, not as a promise.
 
-**A better reader is built, but switched off.** The skin reader learned from AI grades instead of ACNE04's. On
-196 photos graded by a person it agrees with that person at 0.67, where this model has 0.15; on 56 ACNE04
-faces it never saw it agrees with the dermatologists at 0.82. What it can do, what is not proven and why it is
-off: [NEW-CONCERNS](NEW-CONCERNS.md#ai-graders-as-teachers-the-skin-reader-2026-12-30).
+**A better reader is built, but switched off.** The skin reader learned from computer-made faces with AI grades
+instead of ACNE04. On 196 photos graded by a person it agrees with that person at 0.58, where this model has
+0.17; on 1,124 ACNE04 faces it agrees with the dermatologists at 0.75. What it can do, what is not proven
+and why it is off: [NEW-CONCERNS](NEW-CONCERNS.md#ai-graders-as-teachers-the-skin-reader-2026-12-30).
 
 **Until then,** read a low acne score as "no strong acne seen", not as "clear skin", and a score of 25-50 on an
 older or freckled face with doubt.

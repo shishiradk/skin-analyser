@@ -29,12 +29,25 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-METRICS = {"acne": ("acne", "score"), "wrinkle": ("wrinkle", "score"), "age": ("age", "value")}
+METRICS = {"acne": ("acne", "score"), "wrinkle": ("wrinkle", "score"), "age": ("age", "value"),
+           "under_eye_darkness": ("under_eye_darkness", "value")}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
+
+
+def readings(env: Dict[str, Any]) -> Dict[str, Tuple[float, Optional[str]]]:
+    """{metric: (score, which reader made it)} of one scan. An early check counts only when a model graded it:
+    without a `reader` its value is a colour measurement."""
+    by_id = {m["id"]: m for m in env["metrics"]}
+    out = {}
+    for name, (mid, field) in METRICS.items():
+        m = by_id.get(mid) or {}
+        if isinstance(m.get(field), (int, float)) and (m.get("type") != "beta" or m.get("reader")):
+            out[name] = (float(m[field]), m.get("reader"))
+    return out
 
 
 def stats(groups: Dict[str, List[float]]) -> Dict[str, float]:
@@ -83,13 +96,10 @@ def main() -> int:
             if not env.get("face_detected") or not (env.get("image_quality") or {}).get("usable"):
                 dropped += 1
                 continue
-            by_id = {m["id"]: m for m in env["metrics"]}
-            for name, (mid, field) in METRICS.items():
-                v = (by_id.get(mid) or {}).get(field)
-                if isinstance(v, (int, float)):
-                    scores[name].setdefault(person.name, []).append(float(v))
-                    if by_id[mid].get("reader"):
-                        readers[name] = by_id[mid]["reader"]
+            for name, (value, reader) in readings(env).items():
+                scores[name].setdefault(person.name, []).append(value)
+                if reader:
+                    readers[name] = reader
 
     out = {"n_subjects": len({p for g in scores.values() for p in g}),
            "dropped_by_quality_gate": dropped, "readers": readers,

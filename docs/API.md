@@ -148,6 +148,10 @@ passed the quality gate count; the rest stay on the `timeline` with `usable: fal
   "noise_source": "placeholder (repeatability not yet measured - run eval/repeatability.py)" }
 ```
 
+`under_eye_darkness` is always there too, but only scans where the server graded dark circles (0-100, with a
+`reader`) count as `points`. The colour measurements of the early checks are never put in a trend. A score
+without a `noise_band` has a `latest` value and no change.
+
 Show `verdict`, not the raw delta: a change smaller than `noise_band` is `within_noise`, i.e.
 not distinguishable from re-taking the photo. Age is reported as `higher` / `lower`, never
 better / worse. The `diary` block is counts, not causes.
@@ -502,7 +506,7 @@ The quality checks fail for predictable reasons. Prevent them before upload:
 - **Even light, no window behind them.** Exposure clipping erases the texture the wrinkle
   model reads.
 - **Hold still, tap to focus.** Only matters once the face is big enough.
-- Send the camera's JPEG at a sane size (≤ 2000 px long side is plenty). Don't send 12 MP.
+- Send the camera's JPEG at a sane size (about 2600 px long side keeps more detail in a selfie's face than 2000). Don't send 12 MP.
 
 ---
 

@@ -47,6 +47,23 @@ void main() {
     expect(ids.length, mainRows(r).length);
   });
 
+  test('early checks that a model graded are rows marked Beta, the colour measurements stay apart', () {
+    final r = gradedResult();
+    final rows = mainRows(r);
+    expect(rows.map((x) => x.metric.id),
+        ['acne', 'wrinkle', 'under_eye_darkness', 'redness', 'pores', 'age', 't_zone', 'skin_tone']);
+    final eyes = rows[2];
+    expect((eyes.name, eyes.value, eyes.band, eyes.confidence), ('Dark circles', 'Clearly darker than your cheeks', SkinBand.beta, null));
+    expect(rows.first.value, 'Moderate');
+    expect(betaRows(r).map((x) => x.name), ['Dark spots']);
+    expect(headline(r), '1 of 2 look fine. 1 needs some care.', reason: 'an early check is never judged');
+    expect(mainRows(r, focus: ['pores', 'under_eye_darkness']).take(3).map((x) => x.metric.id), ['pores', 'under_eye_darkness', 'acne']);
+    for (final m in rows.map((x) => x.metric).where((m) => m.graded)) {
+      expect(scaleLabels(m), hasLength(4));
+      expect(scaleLabels(m).toSet(), hasLength(4), reason: 'each quarter of the bar has its own word');
+    }
+  });
+
   test('unknown types render nothing', () {
     expect(presentMetric(Metric({'id': 'x', 'type': 'hologram'})), isNull);
   });

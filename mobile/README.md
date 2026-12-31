@@ -52,16 +52,21 @@ only: in the app's no-backup folder, never in the gallery or on the server. Andr
 
 - Metrics render by `type`, never by `id`; unknown types are skipped.
 - `category` is shown, never `grade_label`; `low_confidence` softens the word ("Possibly mild").
-- Every result has its band as a word (Fine, Some care, Info, Beta) and its confidence.
+- Every result has its band as a word (Fine, Some care, Info, Beta), and its confidence if the
+  model gives one.
 - How each check works, its limits, privacy and when to see a doctor are in one policy page
   (`lib/screens/policy_screen.dart`). It is accepted once before the camera can open, and stays
   readable in Settings. Raise `AppState.policyVersion` when a change needs a new yes. The result
   pages do not repeat it; a severe breakout score still shows the server's advice to see a doctor.
 - No composite skin score. Age, tone and T-zone are Info, not verdicts. A skin type is only shown
   when the person's own answers point to one, never from the photo.
-- Beta checks sit on their own screen and never feed the routine.
+- Early checks always say "Beta" and never feed the routine. When a model graded one (it has a
+  `reader` and a score), it has its own row and page, like dark circles. The ones that only
+  measure colour stay together on the Beta checks screen.
 - A photo that fails the quality gate shows the retake hints and builds no routine.
-- Progress compares changes with the noise band (placeholders until repeat photos are measured).
+- Progress compares changes with the noise band (placeholders until repeat photos are measured;
+  for the skin reader, measured on pairs of internet photos of one person). Redness and pores are
+  scored but have no trend, because two photos of one person differ too much.
 - The short disclaimer is on the main results screen only.
 
 ## Tests

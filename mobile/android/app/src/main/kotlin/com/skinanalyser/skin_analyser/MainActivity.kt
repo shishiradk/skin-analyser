@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.view.KeyEvent
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -12,6 +13,10 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     private var permissionResult: MethodChannel.Result? = null
+    private var volumeChannel: MethodChannel? = null
+
+    /** True while the camera screen is open: the volume buttons then take the photo. */
+    private var volumeTakesPhoto = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -36,6 +41,18 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        // The Dart half is lib/widgets/volume_shutter.dart.
+        volumeTakesPhoto = false
+        volumeChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "skin_analyser/volume").apply {
+            setMethodCallHandler { call, result ->
+                if (call.method == "listen") {
+                    volumeTakesPhoto = call.arguments == true
+                    result.success(null)
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
         // The Dart half is lib/state/reminders.dart.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "skin_analyser/reminders")
             .setMethodCallHandler { call, result ->
@@ -57,6 +74,14 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val volume = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+        if (!volume || !volumeTakesPhoto) return super.dispatchKeyEvent(event)
+        // Holding the button sends repeats: one press is one photo.
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) volumeChannel?.invokeMethod("press", null)
+        return true
     }
 
     /** The camera and the gallery picker leave their photos in the cache; nothing else is kept there. */

@@ -77,7 +77,7 @@ class AppState extends ChangeNotifier {
   ScanResult? lastResult;
   DateTime? lastResultAt;
 
-  /// Held in memory only, so the face map can be drawn on the photo just taken.
+  /// The photo of [lastResult]. After a restart it is the small copy in [photos], if one was kept.
   Uint8List? lastPhoto;
 
   /// Diary tags chosen for the next scan.
@@ -122,6 +122,7 @@ class AppState extends ChangeNotifier {
         final j = (jsonDecode(raw) as Map).cast<String, dynamic>();
         lastResult = ScanResult.fromJson((j['result'] as Map).cast(), scanId: j['scan_id'] as String?);
         lastResultAt = DateTime.tryParse(j['at'] as String? ?? '');
+        lastPhoto = _keptPhoto(lastResultAt);
       }
     } catch (_) {
       lastResult = null;
@@ -253,13 +254,26 @@ class AppState extends ChangeNotifier {
     if (!keep) {
       _photoRound++;
       photos.deleteAll();
+      lastPhoto = null;
     }
     await _prefs.setBool('keepPhotos', keep);
     notifyListeners();
   }
 
+  /// The file name holds the scan's time in milliseconds.
+  static bool _isPhotoOf(DayPhoto p, DateTime? at) => p.at.millisecondsSinceEpoch == at?.millisecondsSinceEpoch;
+
+  Uint8List? _keptPhoto(DateTime? at) {
+    try {
+      return photos.days.where((p) => _isPhotoOf(p, at)).firstOrNull?.file.readAsBytesSync();
+    } on FileSystemException {
+      return null;
+    }
+  }
+
   void deletePhoto(DayPhoto photo) {
     photos.delete(photo);
+    if (_isPhotoOf(photo, lastResultAt)) lastPhoto = null;
     notifyListeners();
   }
 
@@ -327,7 +341,7 @@ class AppState extends ChangeNotifier {
       history = [...history, LocalScan.fromResult(r, at: when, tags: tags)];
       await _prefs.setString('history', jsonEncode([for (final s in history) s.toJson()]));
     }
-    if (photo != null && keepPhotos && photos.supported && r.faceDetected && r.quality.usable) {
+    if (photo != null && keepPhotos && photos.supported && r.usable) {
       unawaited(_keepDayPhoto(photo, when));
     }
     await _writeLastResult();

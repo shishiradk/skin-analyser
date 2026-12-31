@@ -213,3 +213,9 @@ def test_catalogue_lists_rule_based_and_not_measured():
     ids = {m["id"] for m in cat["rule_based"]}
     assert {"skin_tone", "under_eye_darkness", "dark_spots", "redness", "pores"} <= ids
     assert any("puffiness" in x for x in cat["not_measured"])
+
+
+def test_dark_spots_have_their_own_lower_sharpness_limit():
+    assert C._at_least("39", C.SPOT_SHARP_MIN)            # soft phone selfie: still counted
+    for blurry in ("17", "unknown", None):
+        assert not C._at_least(blurry, C.SPOT_SHARP_MIN)

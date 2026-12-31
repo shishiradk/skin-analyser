@@ -26,8 +26,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _Concern('Acne', 'acne'),
     _Concern('Oily areas', 't_zone'),
     _Concern('Fine lines', 'wrinkle'),
+    _Concern('Dark circles', 'under_eye_darkness', beta: true),
     _Concern('Dark spots', 'dark_spots', beta: true),
     _Concern('Redness', 'redness', beta: true),
+    _Concern('Pores', 'pores', beta: true),
   ];
   static const sunAnswers = ['Burns easily, rarely tans', 'Burns a little, then tans', 'Rarely burns, tans easily', 'Not sure'];
 
@@ -119,7 +121,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         const SizedBox(height: 24),
         const Text('What would you like help with?', style: SkinText.titleL),
         const SizedBox(height: 8),
-        const Text('Pick any. They come first in your results.', style: SkinText.body),
+        const Text('Pick any. We show them first where we can.', style: SkinText.body),
         const SizedBox(height: 20),
         Wrap(spacing: 10, runSpacing: 10, children: [
           for (final c in concerns)

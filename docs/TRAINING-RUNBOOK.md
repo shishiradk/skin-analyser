@@ -112,6 +112,14 @@ commercial training, and the people pictured agreed to it):
   agrees;
 - paid vendors with signed model releases are the only ready-made route that can meet both.
 
+Since 2026-12-30 there is one more source: faces that an image model with an open licence made up. Nobody is
+pictured, so there is nobody to ask. The skin reader learned from 3,732 of them
+([NEW-CONCERNS](NEW-CONCERNS.md#ai-graders-as-teachers-the-skin-reader-2026-12-30)). Three things to keep in mind:
+- check the maker's terms, not only the licence of the download. Faces from FLUX.1 pro and dev are left out for
+  that reason (`train/external_sources.json`);
+- they are for teaching only. A model is tested on real photos, because it finds made-up faces easier;
+- their grades come from AI graders too, so the rule at the end of this section still holds.
+
 Tools for any set that is allowed:
 ```
 python -m train.external_import --source <id> --images <folder> --out external_data [--prototype-only]

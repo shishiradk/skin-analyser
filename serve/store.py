@@ -169,8 +169,6 @@ def _summary(result: Dict[str, Any]) -> Dict[str, Any]:
         mid = m.get("id")
         if m.get("type") == "severity":
             out["metrics"][mid] = {"score": m.get("score"), "grade": m.get("grade")}
-            if m.get("reader"):           # which scoring made it; trends compare like with like
-                out["metrics"][mid]["reader"] = m["reader"]
         elif m.get("type") == "classification":
             out["metrics"][mid] = {"label": m.get("label"), "confidence": m.get("confidence")}
         elif m.get("type") == "scalar":
@@ -179,6 +177,8 @@ def _summary(result: Dict[str, Any]) -> Dict[str, Any]:
             out["metrics"][mid] = {"value": m.get("value"), "unit": m.get("unit"), "beta": True}
         elif m.get("type") == "region":
             out["metrics"][mid] = {"t_zone_percent_of_face": m.get("t_zone_percent_of_face")}
+        if m.get("reader") and mid in out["metrics"]:      # which scoring made it; trends compare like with like
+            out["metrics"][mid]["reader"] = m["reader"]
     return out
 
 

@@ -40,10 +40,10 @@ void main() {
     expect(out.getPixel(2, 2).b, lessThan(60));
   });
 
-  test('photos are capped at 2000 px on the long side', () {
+  test('photos are capped at 2600 px on the long side', () {
     final big = img.encodeJpg(img.Image(width: 3000, height: 4000));
     final out = img.decodeJpg(preparePhoto(big))!;
-    expect(out.height, 2000);
-    expect(out.width, 1500);
+    expect(out.height, 2600);
+    expect(out.width, 1950);
   });
 }

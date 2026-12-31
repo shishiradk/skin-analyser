@@ -446,11 +446,22 @@ def _local_residual(L: np.ndarray, sel: np.ndarray, sigma: float) -> np.ndarray:
     return (L - bg).astype(np.float32)
 
 
+SPOT_SHARP_MIN = 20.0        # sharpness value from quality.py
+
+
+def _at_least(value, limit: float) -> bool:
+    try:
+        return float(value) >= limit
+    except (TypeError, ValueError):
+        return False
+
+
 def _spots(lab, skin_all, skin_tight, iod, quality, M, img_shape) -> Tuple[Dict[str, Any], Optional[Dict]]:
     if iod < MIN_IOD["dark_spots"]:
         return _abstain("face is too small in the photo to see small spots; move closer"), None
     sharp = next((c for c in (quality or {}).get("checks") or [] if c.get("id") == "sharpness"), None)
-    if sharp is not None and not sharp.get("pass", True):
+    # Its own, lower limit: on sharp photos blurred to 20-40 the count moved no more than at 40-80.
+    if sharp is not None and not sharp.get("pass", True) and not _at_least(sharp.get("value"), SPOT_SHARP_MIN):
         return _abstain("photo is not sharp enough to see small spots"), None
     L, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
     # smooth at ~0.4 mm so pores and grain average out and only patches remain

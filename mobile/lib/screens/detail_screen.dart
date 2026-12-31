@@ -6,6 +6,7 @@ import '../state/history.dart';
 import '../state/present.dart';
 import '../theme/skin_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/tone_line.dart';
 
 /// Face-map layer sources per metric (API.md `overlays`): only the two segmentation models
 /// have a location. Breakouts are a whole-face grade.
@@ -34,7 +35,7 @@ class DetailScreen extends StatelessWidget {
     final layers = layersFor(result, metric);
     final layer = result.overlays?.layers.where((l) => layers.contains(l.id)).firstOrNull;
     final helps = result.recommendations.forMetric(metric.id);
-    final note = _note(metric, s.history);
+    final note = _note(metric, result.usable ? s.history : const []);
     final notUsed = result.recommendations.notUsed.any((n) => n.startsWith('${metric.id}:'));
 
     return Scaffold(
@@ -42,7 +43,7 @@ class DetailScreen extends StatelessWidget {
         child: ListView(padding: const EdgeInsets.fromLTRB(20, 12, 20, 24), children: [
           BackHeader(title: row.name),
           const SizedBox(height: 12),
-          Stack(children: [
+          if (s.lastPhoto != null || layer != null) Stack(children: [
             FaceMapView(photo: s.lastPhoto, overlays: result.overlays, visibleLayers: layers),
             if (layer != null)
               Positioned(
@@ -98,23 +99,9 @@ class DetailScreen extends StatelessWidget {
   List<Widget> _scale(Metric m) {
     switch (m.type) {
       case MetricType.severity:
-        final labels = scaleLabels(m);
-        return [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(SkinRadius.chip),
-            child: LinearProgressIndicator(
-              value: ((m.score ?? 0) / 100).clamp(0, 1),
-              minHeight: 8,
-              backgroundColor: const Color(0xFFDDE2DE),
-              color: (m.score ?? 0) < 25 ? SkinColors.primary : SkinColors.alert,
-              semanticsLabel: '${displayName(m)} score out of 100',
-            ),
-          ),
-          const SizedBox(height: 6),
-          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            for (final l in labels) Flexible(child: Text(l, style: SkinText.caption.copyWith(fontSize: 12))),
-          ]),
-        ];
+        return _bar(m, m.score ?? 0, (m.score ?? 0) < 25 ? SkinColors.primary : SkinColors.alert);
+      case MetricType.beta when m.graded:
+        return _bar(m, m.value!, SkinColors.betaLine); // one colour: an early check is not judged
       case MetricType.classification:
         final p = m.probabilities.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
         return [
@@ -136,22 +123,41 @@ class DetailScreen extends StatelessWidget {
         ];
       case MetricType.scalar when m.unit == 'years' && m.value != null && m.uncertainty != null:
         return [
-          Text('Likely between ${(m.value! - m.uncertainty!).round()} and ${(m.value! + m.uncertainty!).round()}.', style: SkinText.caption),
+          const Text('A guess from how you look in this photo, not your real age. It can be further off than this.', style: SkinText.caption),
         ];
+      case MetricType.scalar when m.id == 'skin_tone' && m.value != null:
+        return [ToneLine(ita: m.value!, unsure: m.raw['reliability'] == 'low')];
       default:
         return const [];
     }
   }
 
-  /// Only what the person can act on: an unsure reading, and the change since the last scan.
+  List<Widget> _bar(Metric m, double score, Color color) => [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(SkinRadius.chip),
+          child: LinearProgressIndicator(
+            value: (score / 100).clamp(0, 1),
+            minHeight: 8,
+            backgroundColor: const Color(0xFFDDE2DE),
+            color: color,
+            semanticsLabel: '${displayName(m)} score out of 100',
+          ),
+        ),
+        const SizedBox(height: 6),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          for (final l in scaleLabels(m)) Flexible(child: Text(l, style: SkinText.caption.copyWith(fontSize: 12))),
+        ]),
+      ];
+
+  /// Only what the person can act on: an unsure reading, and the change since the last scan scored the same way.
   String? _note(Metric m, List<LocalScan> history) {
     final parts = [
       if (m.lowConfidence) 'Not sure about this one. A new photo in even light may help.',
       ?switch (trend(history, m.id).sincePrevious?.verdict) {
-        Verdict.withinNoise => 'About the same as your last scan.',
-        Verdict.better => 'Better than your last scan.',
-        Verdict.worse || Verdict.higher => 'Higher than your last scan.',
-        Verdict.lower => 'Lower than your last scan.',
+        Verdict.withinNoise => 'About the same as before.',
+        Verdict.better => 'Better than before.',
+        Verdict.worse || Verdict.higher => 'Higher than before.',
+        Verdict.lower => 'Lower than before.',
         null => null,
       },
     ];
@@ -182,7 +188,7 @@ class _FaceMapScreenState extends State<FaceMapScreen> {
           const SizedBox(height: 12),
           FaceMapView(photo: s.lastPhoto, overlays: widget.result.overlays, visibleLayers: _on, height: 420),
           const SizedBox(height: 12),
-          if (s.lastPhoto == null)
+          if (s.lastPhoto == null || layers.isEmpty)
             const Text('The map shows on your photo only right after a scan.', style: SkinText.caption),
           for (final l in layers)
             SwitchListTile(
@@ -199,14 +205,14 @@ class _FaceMapScreenState extends State<FaceMapScreen> {
   }
 }
 
-/// Beta checks, set apart: rule-based, unvalidated, never a grade, never in the routine.
+/// The early checks that only measure colour, set apart: no grade, never in the routine.
 class BetaScreen extends StatelessWidget {
   const BetaScreen({super.key, required this.result});
   final ScanResult result;
 
   @override
   Widget build(BuildContext context) {
-    final rows = betaRows(result);
+    final rows = betaRows(result, focus: AppScope.of(context).focus);
     return Scaffold(
       body: SafeArea(
         child: ListView(padding: const EdgeInsets.fromLTRB(20, 12, 20, 24), children: [

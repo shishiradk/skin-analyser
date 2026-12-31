@@ -3,6 +3,7 @@ A tiny made-up network stands in for the real weights, so nothing is downloaded 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -65,6 +66,8 @@ def test_one_face_gives_four_grades(tmp_path):
     assert got["redness"]["display"] == "a little" and 25 <= got["redness"]["score"] < 50
     assert got["pores"]["display"] == "clearly visible" and got["pores"]["score"] >= 75
     assert r.read(FACE, None) == {}                                  # no eyes found: nothing to level the face by
+    edge = skin_reader.SkinReader(_file(tmp_path, {"acne": 1.248})).read(FACE, LM)["acne"]
+    assert (edge["score"], edge["display"]) == (25.0, "mild")          # the word belongs to the rounded score, as in the app
 
 
 def test_the_photo_changes_the_answer(tmp_path):
@@ -227,7 +230,7 @@ def test_a_change_limit_measured_with_another_reader_does_not_count(tmp_path, mo
         [_scan(2, 35.0, reader), _scan(1, 40.0, reader)])["metrics"]["acne"]
     f.write_text('{"n_subjects": 6, "metrics": {"acne": {"noise_band": 2.0}}}')        # made before readers had names
     assert acne("acne-v1")["noise_band"] == acne(None)["noise_band"] == 2.0
-    assert acne("acne-v2")["noise_band"] == progress.NOISE_BANDS["acne"]
+    assert acne("acne-v2")["noise_band"] == progress.READER_BANDS["acne-v2"]
     assert acne("acne-v2")["change_since_first"]["verdict"] == "within_noise"
     f.write_text('{"n_subjects": 6, "readers": {"acne": "acne-v2"}, "metrics": {"acne": {"noise_band": 2.0}}}')
     assert acne("acne-v2")["noise_band"] == 2.0 and acne("acne-v1")["noise_band"] == progress.NOISE_BANDS["acne"]
@@ -243,3 +246,30 @@ def test_history_keeps_the_reader_name():
     env = schema.normalise(raw)
     assert next(m for m in env["metrics"] if m["id"] == "acne")["reader"] == "acne-v1"
     assert store._summary(env)["metrics"]["acne"]["reader"] == "acne-v1"
+    eyes = skin_reader.as_beta("under_eye_darkness", {"display": "x", "score": 40.0, "grade": 1.3})
+    kept = store._summary(schema.normalise({"beta": {"under_eye_darkness": eyes}}))["metrics"]["under_eye_darkness"]
+    assert kept["value"] == 40.0 and kept["reader"] == skin_reader.READERS["under_eye_darkness"]
+
+
+def test_graded_dark_circles_form_a_trend_and_colour_measurements_do_not():
+    def eyes(t, value, reader=None):
+        scan = _scan(t, 20.0)
+        scan["metrics"]["under_eye_darkness"] = {"value": value, "beta": True, **({"reader": reader} if reader else {})}
+        return scan
+    now = skin_reader.READERS["under_eye_darkness"]
+    e = progress.summarise([eyes(3, 30.0, now), eyes(2, 45.0, now), eyes(1, 3.1)])["metrics"]["under_eye_darkness"]
+    assert e["points"] == 2 and e["change_since_first"] == {"delta": -15.0, "verdict": "better"}
+    assert "older_scans_not_compared" not in e                       # the colour measurement was never a score
+    assert progress.summarise([eyes(2, 3.1), eyes(1, 9.0)])["metrics"]["under_eye_darkness"]["points"] == 0
+    # a reader nobody measured the change limit of: the score is shown, a change is not
+    e = progress.summarise([eyes(2, 70.0, "under-eye-v9"), eyes(1, 40.0, "under-eye-v9")])["metrics"]["under_eye_darkness"]
+    assert (e["points"], e["latest"], e["noise_band"]) == (2, 70.0, None) and "change_since_first" not in e
+
+
+def test_the_phone_app_uses_the_same_change_limits():
+    dart = (ROOT / "mobile/lib/state/history.dart").read_text(encoding="utf-8")
+    const = lambda name: {k: float(v) for k, v in re.findall(                          # noqa: E731
+        r"'([\w-]+)': ([\d.]+)", re.search(name + r" = \{(.*?)\};", dart, re.S).group(1))}
+    assert const("readerNoiseBands") == progress.READER_BANDS
+    assert const("defaultNoiseBands") == {**progress.NOISE_BANDS, "t_zone": 5.0}
+    assert set(progress.READER_BANDS) <= set(skin_reader.READERS.values())

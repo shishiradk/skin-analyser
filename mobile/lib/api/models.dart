@@ -147,6 +147,9 @@ class Metric {
   double? get uncertainty => _num(raw['uncertainty']);
   String? get display => _str(raw['display']);
   bool get validated => _bool(raw['validated'], true);
+
+  /// beta: a model graded it, so [value] is a score from 0 to 100. The other early checks only measure colour.
+  bool get graded => type == MetricType.beta && reader != null && value != null;
   String? get measures => _str(raw['measures']);
   String? get limits => _str(raw['limits']);
   String? get reliability => _str(raw['reliability']);
@@ -391,6 +394,9 @@ class ScanResult {
   final String? scanId;
   final bool faceDetected;
   final ImageQuality quality;
+
+  /// Clear enough to compare with other scans.
+  bool get usable => faceDetected && quality.usable;
   final List<Metric> metrics;
   final Map<String, Json> models;
   final Map<String, String> abstained;
@@ -405,7 +411,7 @@ class ScanResult {
     return null;
   }
 
-  /// Metrics the app knows how to draw, minus beta ones (they sit apart).
+  /// Metrics the app knows how to draw, minus the beta ones.
   List<Metric> get mainMetrics =>
       metrics.where((m) => m.type != MetricType.beta && m.type != MetricType.unknown).toList();
   List<Metric> get betaMetrics => metrics.where((m) => m.type == MetricType.beta).toList();

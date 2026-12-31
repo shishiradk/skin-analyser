@@ -1,5 +1,5 @@
 // Camera preview frame -> small upright JPEG for POST /v2/precheck, and full photo ->
-// JPEG of at most 2000 px for POST /v2/scans. Pure Dart so it can run in an isolate
+// JPEG of at most [maxPhotoSide] px for POST /v2/scans. Pure Dart so it can run in an isolate
 // (compute) and be unit-tested without a phone.
 import 'dart:typed_data';
 
@@ -74,9 +74,12 @@ Uint8List frameToJpeg(FrameData f) {
   return img.encodeJpg(image, quality: 80);
 }
 
-/// API.md: "Send the camera's JPEG at a sane size (≤ 2000 px long side is plenty)".
+/// Long side of the photo sent for a scan. At 2000 a selfie's face is about 500 px;
+/// this gives about 600, for more detail in small spots.
+const maxPhotoSide = 2600;
+
 /// Bakes EXIF orientation in so the face map lines up with what the phone shows.
-Uint8List preparePhoto(Uint8List bytes, {int maxLongSide = 2000}) {
+Uint8List preparePhoto(Uint8List bytes, {int maxLongSide = maxPhotoSide}) {
   final decoded = img.decodeImage(bytes);
   if (decoded == null) return bytes;
   var image = img.bakeOrientation(decoded);

@@ -95,6 +95,37 @@
      "without_tag_n": 2
     }
    }
+  },
+  "under_eye_darkness": {
+   "name": "Dark circles",
+   "points": 8,
+   "noise_band": 10.0,
+   "lower_is_better": true,
+   "first": 55.0,
+   "previous": 41.0,
+   "latest": 38.0,
+   "change_since_first": {
+    "delta": -17.0,
+    "verdict": "better"
+   },
+   "change_since_previous": {
+    "delta": -3.0,
+    "verdict": "within_noise"
+   },
+   "diary": {
+    "poor_sleep": {
+     "with_tag_mean": 50.0,
+     "with_tag_n": 3,
+     "without_tag_mean": 44.0,
+     "without_tag_n": 5
+    },
+    "new_product": {
+     "with_tag_mean": 43.7,
+     "with_tag_n": 6,
+     "without_tag_mean": 54.0,
+     "without_tag_n": 2
+    }
+   }
   }
  },
  "timeline": [
@@ -107,7 +138,8 @@
    "values": {
     "acne": 62.0,
     "wrinkle": 30.0,
-    "age": 27.0
+    "age": 27.0,
+    "under_eye_darkness": 55.0
    },
    "skin_type": "oily"
   },
@@ -122,7 +154,8 @@
    "values": {
     "acne": 60.0,
     "wrinkle": 31.0,
-    "age": 27.0
+    "age": 27.0,
+    "under_eye_darkness": 53.0
    },
    "skin_type": "oily"
   },
@@ -138,7 +171,8 @@
    "values": {
     "acne": 57.0,
     "wrinkle": 30.0,
-    "age": 27.0
+    "age": 27.0,
+    "under_eye_darkness": 57.0
    },
    "skin_type": "oily"
   },
@@ -153,7 +187,8 @@
    "values": {
     "acne": 70.0,
     "wrinkle": 31.0,
-    "age": 27.0
+    "age": 27.0,
+    "under_eye_darkness": 71.0
    },
    "skin_type": "oily"
   },
@@ -168,7 +203,8 @@
    "values": {
     "acne": 50.0,
     "wrinkle": 30.0,
-    "age": 27.0
+    "age": 27.0,
+    "under_eye_darkness": 44.0
    },
    "skin_type": "oily"
   },
@@ -183,7 +219,8 @@
    "values": {
     "acne": 45.0,
     "wrinkle": 31.0,
-    "age": 27.0
+    "age": 27.0,
+    "under_eye_darkness": 42.0
    },
    "skin_type": "oily"
   },
@@ -199,7 +236,8 @@
    "values": {
     "acne": 42.0,
     "wrinkle": 30.0,
-    "age": 27.0
+    "age": 27.0,
+    "under_eye_darkness": 40.0
    },
    "skin_type": "oily"
   },
@@ -214,7 +252,8 @@
    "values": {
     "acne": 40.0,
     "wrinkle": 31.0,
-    "age": 27.0
+    "age": 27.0,
+    "under_eye_darkness": 41.0
    },
    "skin_type": "oily"
   },
@@ -229,7 +268,8 @@
    "values": {
     "acne": 40.0,
     "wrinkle": 30.0,
-    "age": 27.0
+    "age": 27.0,
+    "under_eye_darkness": 38.0
    },
    "skin_type": "oily"
   }

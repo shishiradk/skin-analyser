@@ -5,9 +5,10 @@ import '../theme/skin_theme.dart';
 
 String capitalise(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 
-/// Rule-based metrics come back with name == id; give them a readable name.
+/// Rule-based metrics come back with name == id; give them a readable name. The server adds "(beta)" to
+/// the early checks, which the band next to the name already says.
 String displayName(Metric m) =>
-    m.name.isNotEmpty && m.name != m.id && m.id != 't_zone' ? m.name : metricName(m.id);
+    m.type != MetricType.beta && m.name.isNotEmpty && m.name != m.id && m.id != 't_zone' ? m.name : metricName(m.id);
 
 String metricName(String id) {
   const names = {
@@ -118,13 +119,19 @@ ResultRow? presentMetric(Metric m) {
 /// model had never seen, no better than guessing (docs/03-skin-type.md).
 const withheldMetrics = {'skin_type'};
 
-List<ResultRow> mainRows(ScanResult r, {List<String> focus = const []}) {
-  final rows = [for (final m in r.mainMetrics) if (!withheldMetrics.contains(m.id)) ?presentMetric(m)];
-  if (focus.isEmpty) return rows;
-  // The "about you" answers only reorder results; every scan still runs all checks.
+/// Early checks that a model graded are rows like the others, marked "Beta" and never judged.
+List<ResultRow> mainRows(ScanResult r, {List<String> focus = const []}) => _inOrder([
+      for (final m in [...r.mainMetrics, ...r.betaMetrics.where((m) => m.graded)])
+        if (!withheldMetrics.contains(m.id)) ?presentMetric(m),
+    ], focus);
+
+/// The "about you" answers come first, then what is judged, then graded early checks, then facts such as
+/// age. This only reorders: every scan still runs all checks.
+List<ResultRow> _inOrder(List<ResultRow> rows, List<String> focus) {
   int rank(ResultRow row) {
     final i = focus.indexOf(row.metric.id);
-    return i < 0 ? focus.length : i;
+    if (i >= 0) return i;
+    return focus.length + switch (row.metric.type) { MetricType.severity => 0, MetricType.beta => 1, _ => 2 };
   }
 
   final indexed = rows.asMap().entries.toList()
@@ -135,7 +142,9 @@ List<ResultRow> mainRows(ScanResult r, {List<String> focus = const []}) {
   return [for (final e in indexed) e.value];
 }
 
-List<ResultRow> betaRows(ScanResult r) => [for (final m in r.betaMetrics) ?presentMetric(m)];
+/// The early checks that only measure colour. They stay together on their own screen.
+List<ResultRow> betaRows(ScanResult r, {List<String> focus = const []}) =>
+    _inOrder([for (final m in r.betaMetrics) if (!m.graded) ?presentMetric(m)], focus);
 
 /// "2 of 3 look fine. 1 needs some care." Only judged rows count; info rows are not verdicts.
 /// There is no composite skin score anywhere in the app, on purpose.
@@ -151,12 +160,15 @@ String headline(ScanResult r) {
   return '$fine of $judged look fine. $care $needs some care.';
 }
 
-/// Labels under the severity bar on the detail screen.
-List<String> scaleLabels(Metric m) {
-  if (m.id == 'wrinkle') return const ['Smooth', 'Fine lines', 'Moderate', 'Pronounced'];
-  if (m.id == 'acne') return const ['Clear to mild', 'Mild', 'Moderate', 'Marked'];
-  return const ['Low', '', '', 'High'];
-}
+/// Labels under the bar on the detail screen, one for each 25 points.
+List<String> scaleLabels(Metric m) => switch (m.id) {
+      'wrinkle' => const ['Smooth', 'Fine lines', 'Moderate', 'Pronounced'],
+      'acne' => const ['Clear to mild', 'Mild', 'Moderate', 'Marked'],
+      'redness' => const ['Little or none', 'A little', 'Noticeable', 'Strong'],
+      'pores' => const ['Hard to see', 'Slightly', 'Visible', 'Clearly visible'],
+      'under_eye_darkness' => const ['Not darker', 'A little', 'Clearly', 'Much darker'],
+      _ => const ['Low', '', '', 'High'],
+    };
 
 String evidenceLabel(String? e) => switch (e) {
       'strong' => 'Strong evidence',

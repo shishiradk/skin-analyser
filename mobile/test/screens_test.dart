@@ -253,6 +253,69 @@ void main() {
     expect(find.text('Lines'), findsOneWidget);
   });
 
+  testWidgets('graded dark circles have a row, a page and a trend of their own', (t) async {
+    phone(t);
+    final s = await makeState(prefs: {'onboarded': true});
+    await s.recordResult(readyResult(), at: DateTime(2026, 12, 6));
+    await t.pumpWidget(wrap(s, const ProgressScreen()));
+    expect(find.text('Dark circles'), findsNothing, reason: 'no scan has a score for them yet');
+
+    final r = gradedResult();
+    await s.recordResult(r, at: DateTime(2026, 12, 13));
+    await s.recordResult(r, at: DateTime(2026, 12, 20));
+    await t.pumpWidget(wrap(s, ResultsScreen(result: r, onOpenTab: (_) {})));
+    expect(find.text('Beta checks: dark spots'), findsOneWidget);
+    await scrollTo(t, find.text('Dark circles'));
+    await t.tap(find.text('Dark circles'));
+    await t.pumpAndSettle();
+    expect(find.byType(DetailScreen), findsOneWidget);
+    expect(find.text('Clearly darker than your cheeks'), findsOneWidget);
+    expect(find.text('Beta'), findsOneWidget);
+    expect(find.text('Much darker'), findsOneWidget);
+    expect(t.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, closeTo(.588, .001));
+    expect(find.text('About the same as before.'), findsOneWidget);
+    expect(find.text('What helps'), findsNothing, reason: 'an early check never changes the routine');
+    await back(t);
+
+    await t.pumpWidget(wrap(s, const ProgressScreen()));
+    await t.ensureVisible(find.text('Dark circles'));
+    await t.pump();
+    await t.tap(find.text('Dark circles'));
+    await t.pump();
+    expect(find.text('About the same since 13 Dec'), findsOneWidget);
+    expect(find.textContaining('(±10)'), findsOneWidget);
+
+    // everything deleted, then a scan on a server that does not grade dark circles
+    await s.setHistoryChoice(keepHistory: false, backupOnServer: false);
+    await s.setHistoryChoice(keepHistory: true, backupOnServer: false);
+    await s.recordResult(readyResult(), at: DateTime(2026, 12, 27));
+    await t.pump();
+    expect(find.text('Dark circles'), findsNothing);
+    expect(find.text('One scan so far. Scan again next week to see a change.'), findsOneWidget);
+  });
+
+  testWidgets('an unclear photo is not compared with earlier scans', (t) async {
+    phone(t);
+    final s = await makeState(prefs: {'onboarded': true});
+    Future<void> scan(int day, double acne, {bool usable = true}) {
+      final j = fixture('scan_ready')['result'] as Map<String, dynamic>;
+      ((j['metrics'] as List).first as Map)['score'] = acne;
+      (j['image_quality'] as Map)['usable'] = usable;
+      return s.recordResult(readyResultFrom(j), at: DateTime(2026, 12, day));
+    }
+
+    Widget page() => wrap(s, DetailScreen(result: s.lastResult!, metric: s.lastResult!.metric('acne')!));
+    await scan(6, 60);
+    await scan(13, 45);
+    await t.pumpWidget(page());
+    expect(find.textContaining('Better than before.'), findsOneWidget);
+    await scan(20, 80, usable: false);
+    await t.pumpWidget(page());
+    expect(find.textContaining('than before'), findsNothing);
+    await t.pumpWidget(wrap(s, HomeScreen(onOpenTab: (_) {}, now: () => DateTime(2026, 12, 20, 8))));
+    expect(find.text('Unclear photo'), findsWidgets);
+  });
+
   testWidgets('a low-quality photo shows retake hints and no routine', (t) async {
     phone(t);
     final s = await makeState(prefs: {'onboarded': true});
@@ -477,13 +540,37 @@ void main() {
     expect(await s.subjectIdForScan(), isNull);
   });
 
+  testWidgets('after a restart the result has its own photo again, and no drawn face without one', (t) async {
+    phone(t);
+    final dir = Directory.systemTemp.createTempSync('progress_photos');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final at = DateTime(2026, 12, 20, 9, 30, 1, 5, 250);
+    final photos = ProgressPhotos.inFolder(dir)..save(tinyJpeg(), at);
+    final raw = (jsonDecode(File('test/fixtures/scan_ready.json').readAsStringSync()) as Map)['result'] as Map;
+    final saved = {'lastResult': jsonEncode({'scan_id': 'a', 'at': at.toIso8601String(), 'result': {...raw}..remove('overlays')})};
+    Widget page(AppState s) => wrap(s, DetailScreen(result: s.lastResult!, metric: s.lastResult!.metric('skin_tone')!));
+
+    final s = await makeState(prefs: {'onboarded': true, ...saved}, photos: photos);
+    expect(s.lastPhoto, isNotNull);
+    await t.pumpWidget(page(s));
+    expect(find.byType(FaceMapView), findsOneWidget);
+    s.deletePhoto(photos.days.single);
+    await t.pump();
+    expect(s.lastPhoto, isNull);
+    expect(find.byType(FaceMapView), findsNothing, reason: 'no empty picture box');
+
+    photos.save(tinyJpeg(), DateTime(2026, 12, 20, 11));
+    final other = await makeState(prefs: {'onboarded': true, ...saved}, photos: photos);
+    expect(other.lastPhoto, isNull, reason: 'a photo of another scan is not shown with this result');
+  });
+
   testWidgets('progress shows the first and the latest photo, and one can be deleted', (t) async {
     phone(t);
     final dir = Directory.systemTemp.createTempSync('progress_photos');
     addTearDown(() => dir.deleteSync(recursive: true));
     final photos = ProgressPhotos.inFolder(dir);
     for (final d in [1, 8, 15]) {
-      photos.save(tinyJpeg(), DateTime(2026, 12, d, 9));
+      photos.save(tinyJpeg(), DateTime(DateTime.now().year, 12, d, 9));
     }
     final s = await makeState(prefs: {'onboarded': true}, photos: photos);
     await t.pumpWidget(wrap(s, const ProgressScreen()));

@@ -80,9 +80,9 @@
     if(latest){$('latest-content').replaceChildren(metricRows(latest),element('p',quality(latest),'quality-note'));const link=element('button','Open scan history →','text-button');link.onclick=()=>view('history');$('latest-content').append(link)}
     else $('latest-content').replaceChildren(empty('Start with your first scan.','Take a guided selfie, review your results, then choose Save to dashboard.'));
     const trend=state.scans.filter(s=>Number.isFinite(s.summary.metrics.acne?.score)).slice(0,8).reverse();
-    const versions=new Set(trend.map(s=>s.summary.model_release));
+    const versions=new Set(trend.map(s=>s.summary.model_release)),readers=new Set(trend.map(s=>s.summary.metrics.acne.reader||''));
     if(trend.length<2)$('trend-chart').replaceChildren(element('div','Your trend will appear after two saved scans.','trend-empty'));
-    else if(versions.size!==1||versions.has('unversioned')||versions.has(undefined))$('trend-chart').replaceChildren(element('div','A trend needs two scans from the same verified model release. Use side-by-side comparison to inspect these results.','trend-empty'));
+    else if(versions.size!==1||readers.size!==1||versions.has('unversioned')||versions.has(undefined))$('trend-chart').replaceChildren(element('div','A trend needs two scans from the same verified model release. Use side-by-side comparison to inspect these results.','trend-empty'));
     else {const chart=element('div',undefined,'trend-bars');chart.setAttribute('role','img');chart.setAttribute('aria-label','Acne appearance scores, oldest to newest: '+trend.map(s=>shortDate(s.created_at)+' '+Math.round(s.summary.metrics.acne.score)).join(', '));for(const scan of trend){const score=Math.max(0,Math.min(100,scan.summary.metrics.acne.score));const bar=element('div',undefined,'trend-bar'),fill=element('i');fill.style.height=(score*1.2)+'px';bar.append(element('strong',Math.round(score)),fill,element('span',shortDate(scan.created_at)));chart.append(bar)}$('trend-chart').replaceChildren(chart)}
   }
   function renderHistory() {

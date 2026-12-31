@@ -13,6 +13,7 @@ import '../state/app_state.dart';
 import '../state/present.dart';
 import '../theme/skin_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/volume_shutter.dart';
 import 'analysing_screen.dart';
 
 /// Design: AppCamera. Live preview, face oval, one hint at a time from /v2/precheck,
@@ -123,7 +124,8 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     if (!mounted) return;
     final c = CameraController(
       _cameras[index],
-      ResolutionPreset.high,
+      // Up to 4K: at 1080p a selfie's face is under 500 px; this gives small spots more pixels. This opens the camera directly, so the phone camera app's beauty mode is not used.
+      ResolutionPreset.ultraHigh,
       enableAudio: false,
       imageFormatGroup: defaultTargetPlatform == TargetPlatform.iOS ? ImageFormatGroup.bgra8888 : ImageFormatGroup.yuv420,
     );
@@ -227,7 +229,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   }
 
   Future<void> _upload() async {
-    final picked = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 2000, maxHeight: 2000, imageQuality: 92);
+    final picked = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: maxPhotoSide.toDouble(), maxHeight: maxPhotoSide.toDouble(), imageQuality: 92);
     if (picked == null) return;
     final jpeg = await compute(preparePhoto, await readAndDeletePhoto(picked.path));
     if (mounted) _goAnalyse(jpeg);
@@ -291,7 +293,9 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
 
     return Scaffold(
       backgroundColor: const Color(0xFF1E2D28),
-      body: Stack(fit: StackFit.expand, children: [
+      body: VolumeShutter(
+        onPress: () => unawaited(_takePhoto()),
+        child: Stack(fit: StackFit.expand, children: [
         if (c != null && c.value.isInitialized)
           FittedBox(
             fit: BoxFit.cover,
@@ -338,7 +342,8 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
                 ]),
               const SizedBox(height: 16),
               Text(
-                state.autoShoot ? 'It takes the photo when every check is green.' : 'Take the photo when every check is green.',
+                '${state.autoShoot ? 'It takes the photo when every check is green.' : 'Take the photo when every check is green.'}'
+                ' Uploading? Use a photo with beauty and filters off.',
                 textAlign: TextAlign.center,
                 style: SkinText.caption.copyWith(color: SkinColors.nightTextSoft),
               ),
@@ -370,6 +375,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
           ),
         ),
       ]),
+      ),
     );
   }
 }

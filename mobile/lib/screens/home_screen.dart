@@ -148,11 +148,15 @@ class _MetricTile extends StatelessWidget {
     final c = t.sincePrevious;
     final weeks = t.usable.length >= 2 ? (t.usable.last.at.difference(t.usable.first.at).inDays / 7).round() : 0;
     final first = t.sinceFirst;
-    final changeText = c == null
-        ? (t.notCompared > 0 ? 'Scored in a new way' : 'First scan')
-        : (first != null && first.verdict == Verdict.better
-            ? 'Better over $weeks ${weeks == 1 ? 'week' : 'weeks'}'
-            : (c.verdict == Verdict.withinNoise ? 'Same as last scan' : (c.delta < 0 ? 'Lower than last scan' : 'Higher than last scan')));
+    final compared = s.lastResult!.usable;
+    final better = compared && first?.verdict == Verdict.better;
+    final changeText = !compared
+        ? 'Unclear photo'
+        : c == null
+            ? (t.notCompared > 0 ? 'Scored in a new way' : 'First scan')
+            : better
+                ? 'Better over $weeks ${weeks == 1 ? 'week' : 'weeks'}'
+                : (c.verdict == Verdict.withinNoise ? 'Same as before' : (c.delta < 0 ? 'Lower than before' : 'Higher than before'));
     return SkinCard(
       radius: SkinRadius.m,
       padding: const EdgeInsets.all(16),
@@ -166,8 +170,8 @@ class _MetricTile extends StatelessWidget {
         Text(changeText,
             style: SkinText.chip.copyWith(
                 fontSize: 12,
-                color: first?.verdict == Verdict.better ? SkinColors.primaryInk : SkinColors.inkSoft,
-                fontWeight: first?.verdict == Verdict.better ? FontWeight.w600 : FontWeight.w400)),
+                color: better ? SkinColors.primaryInk : SkinColors.inkSoft,
+                fontWeight: better ? FontWeight.w600 : FontWeight.w400)),
       ]),
     );
   }

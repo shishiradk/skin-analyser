@@ -195,18 +195,18 @@ READER_BASIS = ("grade from 0 to 5 given by a model taught by AI graders, drawn 
                 "not a clinical grade")
 READER_BUILD = ("NVIDIA C-RADIOv3-B vision encoder with its last blocks and a small attention head taught "
                 "here, 448 px levelled face crop")
-_READER_LABELS = ("AI graders (no person graded the teaching photos). Tested on 196 photos graded 0-5 by "
-                  "one unnamed person")
+_READER_LABELS = ("AI graders, on computer-made faces (no person graded them, and no real person is in them). "
+                  "Tested on 196 photos graded 0-5 by one unnamed person")
 READER_CARD: Dict[str, Dict[str, str]] = {
     "acne": {
         "name": "Breakouts",
         "architecture": READER_BUILD,
-        "validation": "Agreement 0.67 (95% range 0.58-0.76) with one person's grades of 196 photos it "
-                      "never saw; the acne model it stands in for has 0.15 on the same photos. It calls "
-                      "3 of 101 people without breakouts mild or more (that model 7) and finds 32 of 57 "
-                      "people with grade 2 or more (that model 16). On 56 ACNE04 faces graded by "
-                      "dermatologists and kept out of its teaching: 0.82. On 141 other people graded by "
-                      "two AI graders, not by a person: 0.69.",
+        "validation": "Agreement 0.58 (95% range 0.46-0.68) with one person's grades of 196 photos it "
+                      "never saw; the acne model it stands in for has 0.17 on the same photos. It calls "
+                      "1 of 101 people without breakouts mild or more (that model 7) and finds 22 of 57 "
+                      "people with grade 2 or more (that model 16). On 1,124 ACNE04 faces graded by "
+                      "dermatologists: 0.75. On 141 other people graded by two AI graders, not by a "
+                      "person: 0.62.",
         "label_provenance": _READER_LABELS,
         "limits": "One or two small pimples are often missed. Not yet tested on photos taken with "
                   "this app. Few people with dark skin were in the test.",
@@ -214,19 +214,19 @@ READER_CARD: Dict[str, Dict[str, str]] = {
     "redness": {
         "name": "Redness (beta)",
         "architecture": READER_BUILD,
-        "validation": "Agreement 0.76 (95% range 0.69-0.81) with one person's grades of 196 photos it "
+        "validation": "Agreement 0.75 (95% range 0.67-0.81) with one person's grades of 196 photos it "
                       "never saw; the colour rule has 0.26. On 141 other people graded by two AI graders, "
-                      "not by a person: 0.91.",
+                      "not by a person: 0.92.",
         "label_provenance": _READER_LABELS,
         "limits": "Blusher and warm light look like redness. Not yet tested on photos taken with this app.",
     },
     "under_eye_darkness": {
         "name": "Under-eye darkness (beta)",
         "architecture": READER_BUILD,
-        "validation": "Agreement 0.53 (95% range 0.43-0.62) with one person's grades of 196 photos it "
-                      "never saw. On the 85 where the colour rule gives a value: 0.52 against 0.33, a gain "
+        "validation": "Agreement 0.42 (95% range 0.31-0.53) with one person's grades of 196 photos it "
+                      "never saw. On the 85 where the colour rule gives a value: 0.43 against 0.33, a gain "
                       "that is not proven by those photos alone. On 141 other people graded by two AI "
-                      "graders, not by a person: 0.89, the rule 0.27. The person graded about 0.7 of a "
+                      "graders, not by a person: 0.86, the rule 0.27. The person graded about 1.0 of a "
                       "step higher than this model on average.",
         "label_provenance": _READER_LABELS,
         "limits": "Shadow and pigment look the same to it, and concealer hides both. It does not measure "
@@ -235,9 +235,9 @@ READER_CARD: Dict[str, Dict[str, str]] = {
     "pores": {
         "name": "Pores (beta)",
         "architecture": READER_BUILD,
-        "validation": "Agreement 0.65 (95% range 0.54-0.74) with one person's grades of 196 photos it "
+        "validation": "Agreement 0.58 (95% range 0.46-0.68) with one person's grades of 196 photos it "
                       "never saw; the pore count gave no value on them. On 141 other people graded by two AI "
-                      "graders, not by a person: 0.86. The person graded about 0.8 of a step higher than "
+                      "graders, not by a person: 0.82. The person graded about 1.0 of a step higher than "
                       "this model on average.",
         "label_provenance": _READER_LABELS,
         "limits": "Small or soft photos, make-up and beauty filters hide pores. Not yet tested on photos "

@@ -31,11 +31,15 @@ DIARY_TAGS: List[str] = ["poor_sleep", "stress", "new_product", "period", "trave
 # eval/repeatability.py is run on real repeat photos - see `noise_source`.
 NOISE_BANDS: Dict[str, float] = {"acne": 8.0, "wrinkle": 10.0, "age": 3.0}
 NOISE_SOURCE = "placeholder (repeatability not yet measured - run eval/repeatability.py)"
+# For the skin reader: 9 of 10 pairs of photos of one person were scored closer than this
+# (docs/NEW-CONCERNS.md). They were photos from the internet, so repeat photos from the app still win.
+# Redness and pores moved by about 30 points, too much to show a change, so they have no trend.
+READER_BANDS: Dict[str, float] = {"acne-v2": 10.0, "under-eye-v2": 10.0}
 
-_METRIC_FIELD = {"acne": "score", "wrinkle": "score", "age": "value"}
-_METRIC_NAME = {"acne": "Breakouts", "wrinkle": "Lines", "age": "Perceived age"}
+_METRIC_FIELD = {"acne": "score", "wrinkle": "score", "age": "value", "under_eye_darkness": "value"}
+_METRIC_NAME = {"acne": "Breakouts", "wrinkle": "Lines", "age": "Perceived age", "under_eye_darkness": "Dark circles"}
 # Perceived age is reported as higher / lower, never better / worse: that is not ours to judge.
-_LOWER_IS_BETTER = {"acne": True, "wrinkle": True, "age": None}
+_LOWER_IS_BETTER = {"acne": True, "wrinkle": True, "age": None, "under_eye_darkness": True}
 # Scans saved before scores carried a `reader` were all made by these.
 _FIRST_READER = {"acne": "acne-v1"}
 
@@ -61,7 +65,7 @@ def _noise_bands():
 def _band(mid: str, reader: Optional[str], bands: Dict[str, float], measured_with: Dict[str, Any]) -> Optional[float]:
     """The band for the scores being compared. One that was measured with another reader does not count."""
     if reader != measured_with.get(mid, _FIRST_READER.get(mid)):
-        return NOISE_BANDS.get(mid)
+        return READER_BANDS.get(reader or "", NOISE_BANDS.get(mid))
     return bands.get(mid)
 
 
@@ -75,6 +79,8 @@ def clean_tags(raw: Optional[str]) -> List[str]:
 
 def _value(scan: Dict[str, Any], mid: str) -> Optional[float]:
     m = (scan.get("metrics") or {}).get(mid) or {}
+    if m.get("beta") and not m.get("reader"):          # a colour measurement, not a grade
+        return None
     v = m.get(_METRIC_FIELD[mid])
     return float(v) if isinstance(v, (int, float)) else None
 
@@ -127,8 +133,8 @@ def summarise(history: List[Dict[str, Any]]) -> Dict[str, Any]:
                                  "noise_band": band, "lower_is_better": _LOWER_IS_BETTER[mid]}
         if left_out.get(mid):
             entry["older_scans_not_compared"] = left_out[mid]
-            entry["not_compared_because"] = "these scans were scored in an older way, so the trend starts again"
-        if len(pts) >= 2:
+            entry["not_compared_because"] = "these scans were scored in another way, so the trend starts again"
+        if len(pts) >= 2 and band is not None:            # without a limit nobody can say what a change means
             first, prev, last = pts[0][1], pts[-2][1], pts[-1][1]
             entry.update(first=first, previous=prev, latest=last,
                          change_since_first=_delta(last - first, band, mid),

@@ -105,7 +105,7 @@ MAX_QUEUE_BYTES = max(1, _int("MAX_QUEUE_MIB", 128)) * 1024 * 1024
 # back on - only do that for a checkpoint tested on people it never saw (docs/03-skin-type.md).
 SKIN_TYPE_ENABLED = os.environ.get("SKIN_TYPE_ENABLED", "0").lower() in ("1", "true", "yes")
 # The skin reader (serve/skin_reader.py) reads breakouts, redness, pores and dark circles with one model
-# that was taught by AI graders and tested on 196 photos graded by one person: closer to that person
+# that AI graders taught on computer-made faces. Tested on 196 photos graded by one person: closer to that person
 # than the acne model and the colour rules it stands in for (docs/NEW-CONCERNS.md). Dark spots stay with
 # their rule. It is OFF until the owner decides: AI-taught models are never called ready to ship here
 # (docs/TRAINING-RUNBOOK.md), and it has not been tested on photos from this app. SKIN_READER=1 turns

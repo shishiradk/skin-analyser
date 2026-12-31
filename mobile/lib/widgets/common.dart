@@ -123,46 +123,17 @@ class TagPill extends StatelessWidget {
       );
 }
 
-/// The illustrated face used where no photo is available (design's SVG, redrawn).
+/// A plain face symbol, used where no photo is available.
 class FaceIllustration extends StatelessWidget {
-  const FaceIllustration({super.key, this.size = 110, this.scanLine = false, this.skin = const Color(0xFFD8B496)});
+  const FaceIllustration({super.key, this.size = 110, this.scanLine = false});
   final double size;
   final bool scanLine;
-  final Color skin;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        width: size,
-        height: size * 330 / 300,
-        child: CustomPaint(painter: _FacePainter(skin, scanLine)),
-      );
-}
-
-class _FacePainter extends CustomPainter {
-  _FacePainter(this.skin, this.scanLine);
-  final Color skin;
-  final bool scanLine;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.scale(size.width / 300, size.height / 330);
-    canvas.drawOval(Rect.fromCenter(center: const Offset(150, 170), width: 208, height: 276), Paint()..color = skin);
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 6
-      ..color = const Color(0xFF3B2A20);
-    canvas.drawPath(Path()..moveTo(100, 140)..quadraticBezierTo(118, 130, 134, 140), stroke);
-    canvas.drawPath(Path()..moveTo(166, 140)..quadraticBezierTo(182, 130, 200, 140), stroke);
-    canvas.drawPath(
-        Path()..moveTo(122, 238)..quadraticBezierTo(150, 254, 178, 238), stroke..color = const Color(0xFF9C4F45)..strokeWidth = 7);
-    if (scanLine) {
-      canvas.drawLine(const Offset(20, 176), const Offset(280, 176), Paint()..color = SkinColors.mint..strokeWidth = 3);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _FacePainter old) => old.skin != skin || old.scanLine != scanLine;
+  Widget build(BuildContext context) => Stack(alignment: Alignment.center, children: [
+        Icon(Icons.face_outlined, size: size * 0.7, color: SkinColors.primary),
+        if (scanLine) Container(width: size, height: 2, color: SkinColors.mint),
+      ]);
 }
 
 /// Tint colours for face-map layers. Always labelled in a legend, never colour alone.
@@ -184,7 +155,7 @@ Uint8List? decodeDataUrl(String dataUrl) {
 }
 
 /// The face map: the person's photo with mask layers drawn into their bbox (API.md
-/// "How to draw it"). Without the photo (e.g. after a restart) it falls back to the drawing.
+/// "How to draw it"). Without the photo it falls back to a face symbol.
 class FaceMapView extends StatelessWidget {
   const FaceMapView({super.key, required this.photo, required this.overlays, this.visibleLayers, this.height = 160});
   final Uint8List? photo;
