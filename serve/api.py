@@ -239,7 +239,7 @@ def dashboard_page():
     if not config.UI_ENABLED:
         raise HTTPException(404, 'Website disabled.')
     from serve.dashboard_page import render
-    return HTMLResponse(render())
+    return HTMLResponse(render(quick=config.QUICK_SIGN_IN))
 
 
 def _ready(request: Request) -> bool:

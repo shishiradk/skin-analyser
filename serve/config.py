@@ -94,6 +94,9 @@ PRODUCTION = os.environ.get("APP_ENV", "development") == "production"
 BACKGROUND_MODEL_LOADING = os.environ.get(
     "BACKGROUND_MODEL_LOADING", "1" if PRODUCTION else "0") not in ("0", "false", "no")
 SESSION_COOKIE_SECURE = os.environ.get('SESSION_COOKIE_SECURE', '1' if PRODUCTION else '0') != '0'
+# One button signs a visitor in, with no username or password, into an account of their own that only
+# that browser can open. A stand-in until Firebase is set up; off in production unless asked for.
+QUICK_SIGN_IN = os.environ.get('QUICK_SIGN_IN', '0' if PRODUCTION else '1') == '1'
 MODEL_RELEASE = os.environ.get('MODEL_RELEASE', 'unversioned')[:100]
 PUBLIC_SCANS = os.environ.get("PUBLIC_SCANS", "0") == "1"
 ALLOWED_HOSTS = _list("ALLOWED_HOSTS")

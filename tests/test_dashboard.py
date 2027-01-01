@@ -157,3 +157,71 @@ def test_dashboard_has_accessible_sections_and_csp(make_client):
     assert c.get('/account/scans').status_code==401
     assert c.get('/admin').status_code==200
     assert make_client({'UI_ENABLED':'0'}).get('/dashboard').status_code==404
+
+
+def test_sign_in_shows_only_what_works_until_firebase_is_set_up(make_client):
+    import re
+    page = make_client().get('/dashboard').text
+    for part in ('provider-signin', 'provider-divider', 'connect-providers', 'link-note'):
+        assert re.search(r'<\w+ id="%s"[^>]* hidden[ >]' % part, page), part
+    assert 'id="username"' in page and 'id="password"' in page
+    # Browsers read this with the "v" flag, where a bare hyphen in the brackets makes the whole rule invalid.
+    assert r'pattern="[A-Za-z0-9][A-Za-z0-9_\-]{2,31}"' in page
+
+
+def quick(client):
+    result = client.post('/account/quick', headers=ORIGIN, json={'terms_accepted': True})
+    assert result.status_code == 200, result.text
+    return client.get('/account/me').json()
+
+
+def test_one_button_sign_in_gives_each_browser_its_own_account(make_client):
+    from fastapi.testclient import TestClient
+    c = make_client(); user = quick(c)
+    from serve import accounts
+    assert user['guest'] is True and user['role'] == 'customer' and user['has_password'] is False
+    with accounts.connection() as db:
+        assert db.execute('SELECT token_hash FROM guest_devices').fetchone()[0] != c.cookies.get(accounts.DEVICE_COOKIE)
+    job = completed_job()
+    assert c.post('/account/scans/' + job, headers=headers(user), json={}).status_code == 200
+    other = TestClient(c.app); stranger = quick(other)
+    assert stranger['id'] != user['id'] and other.get('/account/scans').json()['scans'] == []
+    # Signing out and in again in the same browser opens the same account.
+    assert c.post('/account/logout', headers=headers(user), json={}).status_code == 200
+    assert c.get('/account/me').status_code == 401
+    assert quick(c)['id'] == user['id'] and len(c.get('/account/scans').json()['scans']) == 1
+    # There is no password that opens it.
+    for password in ('', ' ', 'DELETE'):
+        assert other.post('/account/login', headers=ORIGIN,
+                          json={'username': user['username'], 'password': password}).status_code in (401, 422)
+
+
+def test_one_button_sign_in_never_opens_the_admin_page(make_client, monkeypatch):
+    import sys
+    c = make_client(); user = quick(c)
+    from serve import accounts
+    assert c.get('/account/admin').status_code == 403
+    monkeypatch.setattr(sys, 'argv', ['accounts', 'promote', user['username']])
+    with pytest.raises(SystemExit):
+        accounts.main()
+    assert c.get('/account/me').json()['role'] == 'customer'
+    with accounts.connection() as db:
+        db.execute("UPDATE accounts SET role='admin' WHERE id=?", (user['id'],))
+    assert c.post('/account/quick', headers=ORIGIN, json={'terms_accepted': True}).status_code == 403
+
+
+def test_one_button_account_is_deleted_with_a_typed_word(make_client):
+    c = make_client(); user = quick(c)
+    assert c.post('/account/delete', headers=headers(user), json={'password': 'no'}).status_code == 400
+    assert c.post('/account/delete', headers=headers(user), json={'password': 'DELETE'}).status_code == 200
+    assert quick(c)['id'] != user['id']
+
+
+def test_one_button_sign_in_can_be_off_and_checks_where_it_came_from(make_client):
+    c = make_client()
+    assert '<div id="password-signin" hidden>' in c.get('/dashboard').text
+    assert c.post('/account/quick', headers={'Origin': 'https://evil.example'}, json={'terms_accepted': True}).status_code == 403
+    assert c.post('/account/quick', headers=ORIGIN, json={'terms_accepted': False}).status_code == 400
+    c = make_client({'QUICK_SIGN_IN': '0'})
+    assert '<div id="quick-signin-box" hidden>' in c.get('/dashboard').text
+    assert c.post('/account/quick', headers=ORIGIN, json={'terms_accepted': True}).status_code == 404

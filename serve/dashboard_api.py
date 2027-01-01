@@ -25,6 +25,11 @@ class Registration(Credentials):
     terms_accepted: bool
 
 
+class QuickSignIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    terms_accepted: bool
+
+
 class Confirmation(BaseModel):
     model_config = ConfigDict(extra='forbid')
     password: str = Field(min_length=1, max_length=128)
@@ -63,11 +68,22 @@ def login(data: Credentials, request: Request, response: Response):
     return {'ok': True}
 
 
+@router.post('/quick', dependencies=[Depends(accounts.auth_limit)])
+def quick(data: QuickSignIn, request: Request, response: Response):
+    accounts.same_origin(request)
+    if not config.QUICK_SIGN_IN:
+        raise HTTPException(404, 'Sign in with your username and password.')
+    if data.terms_accepted is not True:
+        raise HTTPException(400, 'Agree to the Terms of Service and Privacy Policy to sign in.')
+    accounts.quick_sign_in(request, response)
+    return {'ok': True}
+
+
 @router.get('/me')
 def me(request: Request):
     user = accounts.current(request, required=True)
     return {**user, 'csrf_token': accounts.csrf(request.cookies[accounts.COOKIE]),
-            'training_consent': False, 'history_mode': 'save_on_request',
+            'training_consent': False, 'history_mode': 'save_on_request', 'guest': accounts.is_guest(user['id']),
             **firebase_auth.account_methods(user['id'])}
 
 
@@ -136,7 +152,13 @@ def delete_account(data: Confirmation, request: Request, response: Response):
         raise HTTPException(409, 'Confirm deletion using your linked Google or Apple sign-in.')
     with accounts.connection() as db:
         encoded = db.execute('SELECT password FROM accounts WHERE id=?', (user['id'],)).fetchone()['password']
-    if not accounts.verify(data.password, encoded):
+    if accounts.is_guest(user['id']):
+        # No password to ask for, so the person types a word instead.
+        if data.password != 'DELETE':
+            raise HTTPException(400, 'Type DELETE to confirm.')
+        response.delete_cookie(accounts.DEVICE_COOKIE, path='/account', secure=config.SESSION_COOKIE_SECURE,
+                               httponly=True, samesite='strict')
+    elif not accounts.verify(data.password, encoded):
         raise HTTPException(401, 'Password is incorrect.')
     with accounts.connection() as db:
         db.execute('DELETE FROM accounts WHERE id=?', (user['id'],))

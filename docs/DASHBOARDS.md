@@ -2,6 +2,10 @@
 
 Google and Apple sign-in are now integrated through optional Firebase Authentication. They remain disabled until project/provider credentials are configured. Username/password login remains available. See [Firebase activation, linking and deletion](FIREBASE_AUTH.md).
 
+## One-button sign-in (for now, until Firebase)
+
+With `QUICK_SIGN_IN=1` the dashboard shows one **Sign in** button and asks for nothing. It is on in development and off in production unless the variable is set. Each browser gets an account of its own, opened by a random HttpOnly cookie that lasts a year; the server stores only its hash. Signing in again in the same browser opens the same account. Clearing the cookies loses it, and anyone who uses that browser can open it. Such an account can never be an administrator: `promote` refuses it, so `/admin` still needs a username and password. Deleting it asks for the word DELETE. When Firebase is ready, people can link Google or Apple from Privacy & account while signed in, and then set `QUICK_SIGN_IN=0`.
+
 ## Customer flow
 
 Open `/dashboard` and create a username/password account. A password must have 12–128 characters; usernames use 3–32 letters, numbers, underscores or hyphens. Email and email recovery are not implemented, so keep the password safe. Account registration requires acceptance of the preview Terms and Privacy Policy. No account is necessary for an anonymous scan.

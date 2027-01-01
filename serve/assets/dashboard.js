@@ -9,23 +9,28 @@
   const shortDate = timestamp => new Date(timestamp*1000).toLocaleDateString(undefined,{day:'numeric',month:'short'});
   function element(tag,text,className) {const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(className)el.className=className;return el}
   function notice(message) {$('notice').textContent=message;$('notice').hidden=!message}
+  const canUse=provider=>!!(firebaseSDK&&firebaseConfig.providers[provider]);
   async function providerSetup() {
+    let failed=false;
     try {
       firebaseConfig=await api('/firebase/config');
       if(firebaseConfig.enabled&&Object.values(firebaseConfig.providers).some(Boolean)) {
         firebaseSDK=await import('/assets/firebase-auth.mjs');await firebaseSDK.prepare(firebaseConfig.firebase);
         $('provider-availability').textContent='Use Google or Apple, or sign in with your username below.';
       }
-    } catch {$('provider-availability').textContent='Google and Apple sign-in could not load. Username sign-in is still available.'}
-    for(const provider of ['google','apple'])$(provider+'-signin').disabled=!(firebaseSDK&&firebaseConfig.providers[provider]);
+    } catch {failed=true;$('provider-availability').textContent='Google and Apple sign-in could not load. Username sign-in is still available.'}
+    /* Google and Apple stay out of sight until Firebase is set up: a button that cannot work is not shown. */
+    for(const provider of ['google','apple']) {const button=$(provider+'-signin');button.disabled=!canUse(provider);button.hidden=!canUse(provider)}
+    $('provider-signin').hidden=$('provider-divider').hidden=!(canUse('google')||canUse('apple')||(failed&&firebaseConfig.enabled));
     authMode(state.mode);updateMethods();
   }
   function updateMethods() {
     if(!state.user)return;
     const providers=state.user.providers||[];
     $('password-card').hidden=state.user.has_password===false;
-    $('connected-methods').textContent=[...(state.user.has_password?['Username and password']:[]),...providers.map(p=>p==='google'?'Google':'Apple')].join(' · ');
-    for(const provider of ['google','apple']) {const button=$('link-'+provider);button.textContent=providers.includes(provider)?(provider==='google'?'Google linked':'Apple linked'):'Link '+(provider==='google'?'Google':'Apple');button.disabled=providers.includes(provider)||!(firebaseSDK&&firebaseConfig.providers[provider])}
+    $('connected-methods').textContent=[...(state.user.guest?['This browser, no password']:[]),...(state.user.has_password?['Username and password']:[]),...providers.map(p=>p==='google'?'Google':'Apple')].join(' · ');
+    for(const provider of ['google','apple']) {const button=$('link-'+provider);button.textContent=providers.includes(provider)?(provider==='google'?'Google linked':'Apple linked'):'Link '+(provider==='google'?'Google':'Apple');button.disabled=providers.includes(provider)||!canUse(provider);button.hidden=!providers.includes(provider)&&!canUse(provider)}
+    $('connect-providers').hidden=$('link-note').hidden=$('link-google').hidden&&$('link-apple').hidden;
   }
   function providerError(error) {
     return ({'auth/popup-blocked':'Allow sign-in popups for this site, then try again.',
@@ -150,7 +155,8 @@
   async function refresh() {state.scans=(await api('/scans')).scans;for(const id of state.selected)if(!state.scans.some(s=>s.scan_id===id))state.selected.delete(id);renderOverview();renderHistory()}
   function gate() {state.user=null;state.scans=[];state.selected.clear();$('workspace').hidden=true;$('account-gate').hidden=false;$('page-status').hidden=true;$('password').value='';$('password-form').reset();$('overview-stats').replaceChildren();$('trend-chart').replaceChildren();$('latest-content').replaceChildren();$('history-list').replaceChildren();$('comparison-content').replaceChildren();$('comparison').hidden=true;$('admin-content').replaceChildren();notice('')}
   function authMode(mode) {state.mode=mode;const register=mode==='register';$('login-tab').classList.toggle('selected',!register);$('register-tab').classList.toggle('selected',register);$('auth-title').textContent=register?'Create your workspace.':'Welcome back.';$('auth-description').textContent=register?'Choose a sign-in method or create a username and password.':'Sign in to open your saved results.';$('auth-submit').textContent=register?'Create account →':'Sign in →';$('password').autocomplete=register?'new-password':'current-password';$('password').minLength=register?12:1;$('register-note').hidden=!register;$('account-consent-row').hidden=!(register||firebaseSDK);$('account-consent').required=register;$('auth-error').textContent=''}
-  function confirmDelete(id) {state.pendingDelete=id;const socialAccount=(state.user?.providers||[]).length>0;$('confirm-title').textContent=id==='account'?'Delete your account?':'Delete this saved result?';$('confirm-description').textContent=id==='account'?'Your account, saved results and sessions will be permanently deleted. This cannot be undone.'+(socialAccount?' Your linked provider will ask you to confirm your identity.':''):'This result will be permanently removed from your dashboard. This cannot be undone.';$('delete-password-row').hidden=id!=='account';$('delete-password').required=id==='account';$('delete-password').type=socialAccount?'text':'password';$('delete-password').autocomplete=socialAccount?'off':'current-password';$('delete-password-label').textContent=socialAccount?'Type DELETE to confirm':'Your password';$('delete-password').value='';$('confirm-error').textContent='';$('confirm-dialog').showModal()}
+  function authMessage(text) {$('auth-error').textContent=$('quick-message').textContent=text}
+  function confirmDelete(id) {state.pendingDelete=id;const linked=(state.user?.providers||[]).length>0,socialAccount=linked||!!state.user?.guest;$('confirm-title').textContent=id==='account'?'Delete your account?':'Delete this saved result?';$('confirm-description').textContent=id==='account'?'Your account, saved results and sessions will be permanently deleted. This cannot be undone.'+(linked?' Your linked provider will ask you to confirm your identity.':''):'This result will be permanently removed from your dashboard. This cannot be undone.';$('delete-password-row').hidden=id!=='account';$('delete-password').required=id==='account';$('delete-password').type=socialAccount?'text':'password';$('delete-password').autocomplete=socialAccount?'off':'current-password';$('delete-password-label').textContent=socialAccount?'Type DELETE to confirm':'Your password';$('delete-password').value='';$('confirm-error').textContent='';$('confirm-dialog').showModal()}
   async function removeAccount() {
     const providers=state.user.providers||[];
     if(!providers.length)return api('/delete','POST',{password:$('delete-password').value});
@@ -163,13 +169,15 @@
   }
   $('login-tab').onclick=()=>authMode('login');$('register-tab').onclick=()=>authMode('register');
   $('auth-form').onsubmit=async event=>{event.preventDefault();const button=$('auth-submit');button.disabled=true;$('auth-error').textContent='';try{const data={username:$('username').value,password:$('password').value};if(state.mode==='register')data.terms_accepted=$('account-consent').checked;await api('/'+state.mode,'POST',data);$('password').value='';await load();view(location.pathname==='/admin'&&state.user.role==='admin'?'admin':'overview')}catch(error){$('auth-error').textContent=error.message}finally{button.disabled=false}};
+  $('quick-signin').onclick=async()=>{const button=$('quick-signin');button.disabled=true;authMessage('');try{await api('/quick','POST',{terms_accepted:true});await load();view('overview')}catch(error){authMessage(error.message)}finally{button.disabled=false}};
+  $('show-password-signin').onclick=()=>{$('quick-signin-box').hidden=true;$('password-signin').hidden=false;$('username').focus()};
   document.querySelectorAll('[data-view]').forEach(button=>button.onclick=()=>view(button.dataset.view));
   $('history-range').onchange=()=>{state.selected.clear();$('comparison').hidden=true;renderHistory()};$('compare-button').onclick=compare;$('close-comparison').onclick=()=>{$('comparison').hidden=true};
   $('logout').onclick=async()=>{try{await api('/logout','POST');gate()}catch(error){notice(error.message)}};
   $('export-data').onclick=async()=>{try{const data=await api('/export'),url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),link=element('a');link.href=url;link.download='skin-analyser-export.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notice('Your account data export has been downloaded. It contains no photos.')}catch(error){notice(error.message)}};
   $('password-form').onsubmit=async event=>{event.preventDefault();const button=event.target.querySelector('button');button.disabled=true;try{await api('/password','POST',{current_password:$('current-password').value,new_password:$('new-password').value});state.user=await api('/me');$('password-form').reset();$('password-message').textContent='Password updated. Other sessions have been signed out.'}catch(error){$('password-message').textContent=error.message}finally{button.disabled=false}};
   $('delete-account').onclick=()=>confirmDelete('account');$('cancel-confirm').onclick=()=>{$('confirm-dialog').close();$('delete-password').value=''};
-  $('confirm-form').onsubmit=async event=>{event.preventDefault();const button=$('confirm-submit');button.disabled=true;try{if(state.pendingDelete==='account'){const result=await removeAccount();sessionStorage.removeItem('skin_pending_save');$('confirm-dialog').close();gate();$('auth-error').textContent=result.identity_deletion_pending?'Your saved data and sessions were deleted. Provider identity deletion is queued and will retry automatically.':'Your account and saved results have been deleted.'}else{await api('/scans/'+state.pendingDelete,'DELETE');$('confirm-dialog').close();$('comparison').hidden=true;await refresh();notice('Saved result deleted.')}}catch(error){$('confirm-error').textContent=error.message}finally{$('delete-password').value='';button.disabled=false}};
+  $('confirm-form').onsubmit=async event=>{event.preventDefault();const button=$('confirm-submit');button.disabled=true;try{if(state.pendingDelete==='account'){const result=await removeAccount();sessionStorage.removeItem('skin_pending_save');$('confirm-dialog').close();gate();authMessage(result.identity_deletion_pending?'Your saved data and sessions were deleted. Provider identity deletion is queued and will retry automatically.':'Your account and saved results have been deleted.')}else{await api('/scans/'+state.pendingDelete,'DELETE');$('confirm-dialog').close();$('comparison').hidden=true;await refresh();notice('Saved result deleted.')}}catch(error){$('confirm-error').textContent=error.message}finally{$('delete-password').value='';button.disabled=false}};
   $('refresh-admin').onclick=admin;
   for(const provider of ['google','apple']) {$(provider+'-signin').onclick=()=>social(provider);$('link-'+provider).onclick=()=>social(provider,'link')}
   providerSetup();

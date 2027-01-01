@@ -14,6 +14,8 @@ from serve import config, security, store
 
 COOKIE = 'skin_session'
 SESSION_SECONDS = 7 * 86400
+DEVICE_COOKIE = 'skin_device'
+DEVICE_SECONDS = 365 * 86400
 _password_slots = threading.BoundedSemaphore(2)
 _auth_limiter = security.SlidingWindow(10)
 
@@ -43,6 +45,8 @@ def initialize():
           account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
           scan_id TEXT NOT NULL, created_at REAL NOT NULL, summary TEXT NOT NULL,
           PRIMARY KEY(account_id, scan_id));
+        CREATE TABLE IF NOT EXISTS guest_devices (
+          token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE);
         CREATE INDEX IF NOT EXISTS account_result_dates ON account_results(account_id, created_at DESC);
         CREATE INDEX IF NOT EXISTS account_session_owner ON account_sessions(account_id);
         ''')
@@ -140,6 +144,32 @@ def new_session(db, account_id, response, token=None):
                         secure=config.SESSION_COOKIE_SECURE, samesite='strict', path='/')
 
 
+def is_guest(account_id):
+    """True for an account made by the one-button sign-in: no password, one browser."""
+    with connection() as db:
+        return db.execute('SELECT 1 FROM guest_devices WHERE account_id=?', (account_id,)).fetchone() is not None
+
+
+def quick_sign_in(request, response):
+    """Open this browser's own account, or make one. The browser holds the only key, a random cookie."""
+    token = request.cookies.get(DEVICE_COOKIE, '')
+    with connection() as db:
+        row = db.execute("""SELECT a.id,a.role FROM accounts a JOIN guest_devices d ON a.id=d.account_id
+            WHERE d.token_hash=?""", (token_hash(token),)).fetchone() if 0 < len(token) <= 128 else None
+        if row and row['role'] != 'customer':
+            raise HTTPException(403, 'Administrators sign in with a username and password.')
+        if row:
+            account_id = row['id']
+        else:
+            account_id, token = secrets.token_hex(16), secrets.token_urlsafe(32)
+            db.execute('INSERT INTO accounts(id,username,password,created_at) VALUES (?,?,?,?)',
+                       (account_id, 'guest_' + secrets.token_hex(6), '', time.time()))
+            db.execute('INSERT INTO guest_devices VALUES (?,?)', (token_hash(token), account_id))
+        new_session(db, account_id, response)
+    response.set_cookie(DEVICE_COOKIE, token, max_age=DEVICE_SECONDS, httponly=True,
+                        secure=config.SESSION_COOKIE_SECURE, samesite='strict', path='/account')
+
+
 def save_result(user_id, scan_id, job):
     result = job.get('result') or {}
     if job.get('status') != 'ready' or not result.get('face_detected'):
@@ -183,6 +213,9 @@ def main():
     args = parser.parse_args()
     initialize()
     with connection() as db:
+        if args.action == 'promote' and db.execute('''SELECT 1 FROM guest_devices d JOIN accounts a
+                ON a.id=d.account_id WHERE a.username=?''', (args.username.lower(),)).fetchone():
+            parser.error('This account has no password. Create one with a username and password for an administrator.')
         cursor = db.execute('UPDATE accounts SET role=? WHERE username=?',
                             ('admin' if args.action == 'promote' else 'customer', args.username.lower()))
         if not cursor.rowcount:
